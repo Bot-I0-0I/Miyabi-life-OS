@@ -1,0 +1,56 @@
+{
+  "id": "/",
+  "name": "Life OS — Focus & Consistency Studio",
+  "short_name": "Life OS",
+  "description": "Offline-first personal study, nutrition, wake-up alarms, and consistency companion PWA.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#FBF9F6",
+  "background_color": "#FBF9F6",
+  "lang": "en",
+  "categories": ["productivity", "education", "health", "lifestyle"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Start Focus Study",
+      "short_name": "Study",
+      "url": "/?tab=study"
+    },
+    {
+      "name": "Log Meal & Water",
+      "short_name": "Health",
+      "url": "/?tab=health"
+    },
+    {
+      "name": "Alarms & Winter Arc",
+      "short_name": "Alarms",
+      "url": "/?tab=progress"
+    },
+    {
+      "name": "Tasks & Habits",
+      "short_name": "Tasks",
+      "url": "/?tab=tasks"
+    }
+  ]
+}

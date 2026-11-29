@@ -1,0 +1,8 @@
+{
+  "name": "Life OS — Cozy Lo-Fi Sakura Edition",
+  "description": "An offline-first personal productivity, nutrition, fitness, study, and reflection PWA with interactive anime companions, custom stickers, analytics, and cached Gemini coaching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
