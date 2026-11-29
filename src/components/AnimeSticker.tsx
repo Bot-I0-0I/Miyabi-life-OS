@@ -12,8 +12,9 @@ import {
 } from 'lucide-react';
 import type { StickerKey } from '../lib/db';
 import { loadSpriteSheet } from '../lib/spriteLoader';
+import { assetUrl } from '../lib/paths';
 
-const STICKER_SHEET_SRC = '/src/assets/images/anime_stickers_1795964338223.jpg';
+const STICKER_SHEET_SRC = assetUrl('src/assets/images/anime_stickers_1795964338223.jpg');
 
 export const STICKER_INDEX: Record<StickerKey, number> = {
   matcha: 0,

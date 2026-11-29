@@ -1,4 +1,5 @@
 // Lock-screen Media Session widget + Screen Wake Lock helper
+import { assetUrl } from './paths';
 
 function createSilentWavDataUrl(): string {
   // 1-second silent 8kHz mono PCM WAV
@@ -141,8 +142,8 @@ class LockScreenWidgetManager {
         artist: payload.subtitle,
         album: payload.statusLine,
         artwork: [
-          { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
-          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+          { src: assetUrl('pwa-192x192.png'), sizes: '192x192', type: 'image/png' },
+          { src: assetUrl('pwa-512x512.png'), sizes: '512x512', type: 'image/png' },
         ],
       });
       navigator.mediaSession.playbackState =

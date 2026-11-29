@@ -8,16 +8,17 @@ import {
 } from '../context/CompanionContext';
 import type { CompanionType } from '../lib/db';
 import { loadSpriteSheet } from '../lib/spriteLoader';
+import { assetUrl } from '../lib/paths';
 
-export const SORA_AVATAR_SRC = '/src/assets/images/anime_avatar_sora_1795966625599.jpg';
-export const HANA_AVATAR_SRC = '/src/assets/images/anime_avatar_hana_1795966625947.jpg';
-export const STUDY_HERO_SRC = '/src/assets/images/anime_study_hero_1795966625515.jpg';
-export const WHITE_NEON_BG_SRC = '/src/assets/images/anime_neon_bg_1795966625506.jpg';
+export const SORA_AVATAR_SRC = assetUrl('src/assets/images/anime_avatar_sora_1795966625599.jpg');
+export const HANA_AVATAR_SRC = assetUrl('src/assets/images/anime_avatar_hana_1795966625947.jpg');
+export const STUDY_HERO_SRC = assetUrl('src/assets/images/anime_study_hero_1795966625515.jpg');
+export const WHITE_NEON_BG_SRC = assetUrl('src/assets/images/anime_neon_bg_1795966625506.jpg');
 
-const MIYABI_SRC = '/src/assets/images/miyabi_sprites_1795964300076.jpg';
-const NEKO_SRC = '/src/assets/images/neko_sprites_1795964300736.jpg';
-const FOX_DIRECTIONS_SRC = '/assets/aistudio/fox-directions_b3e47f96.webp';
-const FOX_REACTIONS_SRC = '/assets/aistudio/fox-reactions_f7a0e7a0.webp';
+const MIYABI_SRC = assetUrl('src/assets/images/miyabi_sprites_1795964300076.jpg');
+const NEKO_SRC = assetUrl('src/assets/images/neko_sprites_1795964300736.jpg');
+const FOX_DIRECTIONS_SRC = assetUrl('assets/aistudio/fox-directions_b3e47f96.webp');
+const FOX_REACTIONS_SRC = assetUrl('assets/aistudio/fox-reactions_f7a0e7a0.webp');
 
 interface CompanionAvatarProps {
   companion?: CompanionType;

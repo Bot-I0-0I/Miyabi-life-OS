@@ -1,4 +1,5 @@
 import { playSuccessChime } from './sfx';
+import { assetUrl } from './paths';
 
 export interface InAppToast {
   id: number;
@@ -55,8 +56,8 @@ export async function sendAppNotification(title: string, body: string) {
       if (reg && typeof reg.showNotification === 'function') {
         await reg.showNotification(title, {
           body,
-          icon: '/pwa-192x192.png',
-          badge: '/pwa-192x192.png',
+          icon: assetUrl('pwa-192x192.png'),
+          badge: assetUrl('pwa-192x192.png'),
           tag: `lifeos-${Date.now()}`,
         });
         return true;
@@ -64,7 +65,7 @@ export async function sendAppNotification(title: string, body: string) {
     }
     new Notification(title, {
       body,
-      icon: '/pwa-192x192.png',
+      icon: assetUrl('pwa-192x192.png'),
     });
     return true;
   } catch {

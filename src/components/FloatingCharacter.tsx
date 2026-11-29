@@ -17,13 +17,14 @@ import {
 import { db, getLocalDateStr, type CompanionType } from '../lib/db';
 import { playWaterDrop } from '../lib/sfx';
 import { loadSpriteSheet } from '../lib/spriteLoader';
+import { assetUrl } from '../lib/paths';
 import { HANA_AVATAR_SRC, SORA_AVATAR_SRC } from './CompanionMascot';
 import type { TabKey } from './NavigationShell';
 
-const MIYABI_SRC = '/src/assets/images/miyabi_sprites_1795964300076.jpg';
-const NEKO_SRC = '/src/assets/images/neko_sprites_1795964300736.jpg';
-const FOX_DIRECTIONS_SRC = '/assets/aistudio/fox-directions_b3e47f96.webp';
-const FOX_REACTIONS_SRC = '/assets/aistudio/fox-reactions_f7a0e7a0.webp';
+const MIYABI_SRC = assetUrl('src/assets/images/miyabi_sprites_1795964300076.jpg');
+const NEKO_SRC = assetUrl('src/assets/images/neko_sprites_1795964300736.jpg');
+const FOX_DIRECTIONS_SRC = assetUrl('assets/aistudio/fox-directions_b3e47f96.webp');
+const FOX_REACTIONS_SRC = assetUrl('assets/aistudio/fox-reactions_f7a0e7a0.webp');
 
 const POS_STORAGE_KEY = 'lifeos_character_pos_v3';
 const COMPANION_ORDER: CompanionType[] = ['miyabi', 'sora', 'hana', 'fox', 'neko'];

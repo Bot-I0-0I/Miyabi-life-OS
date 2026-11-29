@@ -1,8 +1,9 @@
 import { useEffect, useRef, type CSSProperties } from 'react';
 import { useCompanion } from '../context/CompanionContext';
 import { WHITE_NEON_BG_SRC } from './CompanionMascot';
+import { assetUrl } from '../lib/paths';
 
-const DARK_BG_URL = '/src/assets/images/lofi_sakura_bg_1795964298621.jpg';
+const DARK_BG_URL = assetUrl('src/assets/images/lofi_sakura_bg_1795964298621.jpg');
 
 const PETALS = [
   { left: '8%', duration: '15s', delay: '-2s', size: 11, depth: 0.85 },

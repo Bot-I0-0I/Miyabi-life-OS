@@ -12,6 +12,7 @@ import {
 import { COMPANION_INFO, useCompanion } from '../context/CompanionContext';
 import { CompanionAvatar } from './CompanionMascot';
 import { PWAInstallButton } from './PWAControls';
+import { assetUrl } from '../lib/paths';
 
 export type TabKey =
   | 'overview'
@@ -74,7 +75,7 @@ export function NavigationShell({
             className="flex items-center gap-2.5 text-left focus-visible:outline-2 focus-visible:outline-blue-600 rounded-lg"
           >
             <img
-              src="/icon.svg"
+              src={assetUrl('icon.svg')}
               alt="Life OS emblem"
               className="h-7 w-7 rounded-lg"
             />
@@ -143,7 +144,7 @@ export function NavigationShell({
         {/* Clean 3-Zone Top Bar */}
         <header className="sticky top-0 z-30 h-14 border-b border-[#E4E1D8] dark:border-blue-400/15 bg-[#FBF9F6]/90 dark:bg-[#0C1020]/90 backdrop-blur-md px-4 lg:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 lg:hidden shrink-0">
-            <img src="/icon.svg" alt="Life OS" className="h-6 w-6 rounded-md" />
+            <img src={assetUrl('icon.svg')} alt="Life OS" className="h-6 w-6 rounded-md" />
             <span className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap">
               Life OS
             </span>
