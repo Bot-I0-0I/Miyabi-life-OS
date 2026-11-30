@@ -1,14 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
-  Calculator,
   Droplets,
   Minus,
   Plus,
   RotateCcw,
   Search,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   X,
   Zap,
@@ -18,15 +17,14 @@ import {
   calculateRecommendedMacros,
   db,
   getLocalDateStr,
+  inferFoodGroup,
   logFoodLibraryItem,
   searchFoodLibrary,
-  type ActivityLevel,
-  type BiologicalSex,
-  type FitnessGoal,
   type Food,
   type FoodLibraryFilter,
   type FoodLog,
 } from '../lib/db';
+import { syncTodayWinterArcProgress } from '../lib/metrics';
 import { playSuccessChime, playWaterDrop } from '../lib/sfx';
 import { AnimeSticker } from './AnimeSticker';
 import { MacroRing } from './MacroRing';
@@ -98,15 +96,18 @@ const QUICK_MACRO_PRESETS: Omit<Food, 'id'>[] = [
   },
 ];
 
-export function FoodLogger() {
+interface FoodLoggerProps {
+  onOpenBodyCalc?: () => void;
+}
+
+export function FoodLogger({ onOpenBodyCalc }: FoodLoggerProps) {
   const today = getLocalDateStr();
-  const { settings, updateSettings, triggerMood } = useCompanion();
+  const { settings, triggerMood, triggerPose } = useCompanion();
 
   const [search, setSearch] = useState('');
   const [foodFilter, setFoodFilter] = useState<FoodLibraryFilter>('all');
   const [mealType, setMealType] = useState<FoodLog['mealType']>('lunch');
   const [showCustomModal, setShowCustomModal] = useState(false);
-  const [showTargetsModal, setShowTargetsModal] = useState(false);
 
   const [cfName, setCfName] = useState('');
   const [cfCategory, setCfCategory] = useState<'desi' | 'international'>('desi');
@@ -116,52 +117,14 @@ export function FoodLogger() {
   const [cfCarbs, setCfCarbs] = useState('25');
   const [cfFat, setCfFat] = useState('8');
 
-  // Body stats & target editor state
-  const [bHeight, setBHeight] = useState(String(settings.heightCm || 172));
-  const [bWeight, setBWeight] = useState(String(settings.weightKg || 68));
-  const [bAge, setBAge] = useState(String(settings.age || 22));
-  const [bSex, setBSex] = useState<BiologicalSex>(settings.sex || 'male');
-  const [bActivity, setBActivity] = useState<ActivityLevel>(
-    settings.activityLevel || 'moderate'
-  );
-  const [bGoal, setBGoal] = useState<FitnessGoal>(
-    settings.fitnessGoal || 'maintain'
-  );
-
-  const [tCal, setTCal] = useState(String(settings.calorieTarget));
-  const [tProt, setTProt] = useState(String(settings.proteinTarget));
-  const [tCarb, setTCarb] = useState(String(settings.carbsTarget));
-  const [tFat, setTFat] = useState(String(settings.fatTarget));
-  const [tWater, setTWater] = useState(String(settings.waterTargetMl));
-
   useEffect(() => {
-    setBHeight(String(settings.heightCm || 172));
-    setBWeight(String(settings.weightKg || 68));
-    setBAge(String(settings.age || 22));
-    setBSex(settings.sex || 'male');
-    setBActivity(settings.activityLevel || 'moderate');
-    setBGoal(settings.fitnessGoal || 'maintain');
-  }, [
-    settings.heightCm,
-    settings.weightKg,
-    settings.age,
-    settings.sex,
-    settings.activityLevel,
-    settings.fitnessGoal,
-  ]);
-
-  const recommendation = useMemo(
-    () =>
-      calculateRecommendedMacros({
-        heightCm: Number(bHeight) || 172,
-        weightKg: Number(bWeight) || 68,
-        age: Number(bAge) || 22,
-        sex: bSex,
-        activityLevel: bActivity,
-        fitnessGoal: bGoal,
-      }),
-    [bHeight, bWeight, bAge, bSex, bActivity, bGoal]
-  );
+    if (!showCustomModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowCustomModal(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showCustomModal]);
 
   const currentBmiInfo = useMemo(
     () =>
@@ -258,12 +221,16 @@ export function FoodLogger() {
       createdAt: Date.now(),
     });
     playWaterDrop();
-    triggerMood(
-      waterMl + amountMl >= settings.waterTargetMl ? 'celebrate' : 'excited',
-      waterMl + amountMl >= settings.waterTargetMl
-        ? 'Daily hydration goal reached!'
-        : `Logged +${amountMl}ml water.`
-    );
+    await syncTodayWinterArcProgress(today);
+    if (waterMl + amountMl >= settings.waterTargetMl) {
+      triggerPose('surprised', 'Daily hydration goal reached!', 5000, {
+        silent: true,
+      });
+    } else {
+      triggerPose('tea', `Logged +${amountMl}ml! Sip & stay refreshed.`, 4600, {
+        silent: true,
+      });
+    }
   };
 
   const undoWater = async () => {
@@ -275,7 +242,17 @@ export function FoodLogger() {
   const handleLog = async (food: Food) => {
     await logFoodLibraryItem(food, mealType, 1, today);
     playSuccessChime();
-    triggerMood('love', `Logged ${food.name} for ${mealType}.`);
+    await syncTodayWinterArcProgress(today);
+    const isBeverage =
+      inferFoodGroup(food) === 'beverage' ||
+      /tea|matcha|coffee|chai|lassi|drink/i.test(food.name);
+    if (isBeverage) {
+      triggerPose('tea', `Sipping ${food.name}! Logged for ${mealType}.`, 4800, {
+        silent: true,
+      });
+    } else {
+      triggerMood('love', `Logged ${food.name} for ${mealType}.`);
+    }
     setSearch('');
   };
 
@@ -295,7 +272,14 @@ export function FoodLogger() {
       createdAt: Date.now(),
     } as FoodLog);
     playSuccessChime();
-    triggerMood('excited', `Quick-logged ${preset.name} to ${mealType}!`);
+    await syncTodayWinterArcProgress(today);
+    if (/tea|matcha|coffee|chai|lassi|drink/i.test(preset.name)) {
+      triggerPose('tea', `Warm sip! Quick-logged ${preset.name}.`, 4800, {
+        silent: true,
+      });
+    } else {
+      triggerMood('excited', `Quick-logged ${preset.name} to ${mealType}!`);
+    }
   };
 
   const adjustServings = async (log: FoodLog, delta: number) => {
@@ -333,53 +317,10 @@ export function FoodLogger() {
     } as FoodLog);
 
     playSuccessChime();
+    await syncTodayWinterArcProgress(today);
     triggerMood('excited', `Added custom food "${name}".`);
     setCfName('');
     setShowCustomModal(false);
-  };
-
-  const openTargetsModal = () => {
-    setBHeight(String(settings.heightCm || 172));
-    setBWeight(String(settings.weightKg || 68));
-    setBAge(String(settings.age || 22));
-    setBSex(settings.sex || 'male');
-    setBActivity(settings.activityLevel || 'moderate');
-    setBGoal(settings.fitnessGoal || 'maintain');
-    setTCal(String(settings.calorieTarget));
-    setTProt(String(settings.proteinTarget));
-    setTCarb(String(settings.carbsTarget));
-    setTFat(String(settings.fatTarget));
-    setTWater(String(settings.waterTargetMl));
-    setShowTargetsModal(true);
-  };
-
-  const applyRecommendedToFields = () => {
-    setTCal(String(recommendation.calories));
-    setTProt(String(recommendation.protein));
-    setTCarb(String(recommendation.carbs));
-    setTFat(String(recommendation.fat));
-    setTWater(String(recommendation.waterMl));
-    playSuccessChime();
-  };
-
-  const handleSaveTargets = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await updateSettings({
-      heightCm: Math.max(110, Math.min(240, Number(bHeight) || 172)),
-      weightKg: Math.max(30, Math.min(250, Number(bWeight) || 68)),
-      age: Math.max(13, Math.min(95, Number(bAge) || 22)),
-      sex: bSex,
-      activityLevel: bActivity,
-      fitnessGoal: bGoal,
-      calorieTarget: Math.max(800, Number(tCal) || recommendation.calories),
-      proteinTarget: Math.max(20, Number(tProt) || recommendation.protein),
-      carbsTarget: Math.max(20, Number(tCarb) || recommendation.carbs),
-      fatTarget: Math.max(15, Number(tFat) || recommendation.fat),
-      waterTargetMl: Math.max(1000, Number(tWater) || recommendation.waterMl),
-    });
-    playSuccessChime();
-    triggerMood('celebrate', 'Body stats & macro targets updated!');
-    setShowTargetsModal(false);
   };
 
   const goalLabel =
@@ -390,48 +331,38 @@ export function FoodLogger() {
       : 'Maintain';
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <AnimeSticker sticker="bento" size={38} />
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <AnimeSticker sticker="bento" size={34} />
           <div>
-            <h1 className="text-xl font-bold text-slate-900 dark:text-slate-50">
-              Nutrition &amp; Hydration Log
+            <h1 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-50">
+              Meals &amp; Hydration
             </h1>
             <p className="tabular-nums text-xs text-slate-500 dark:text-slate-400">
-              {totalFoodsCount ?? 100}+ foods · Body-based macro calculator · Meal slots
+              {totalFoodsCount ?? 100}+ foods in library
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={openTargetsModal}
-            className="min-h-[40px] inline-flex items-center gap-2 rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-white dark:bg-[#13192D] px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-600 whitespace-nowrap"
-          >
-            <Calculator className="h-3.5 w-3.5 text-blue-700 dark:text-sky-300" />
-            Body &amp; Macro Calc
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowCustomModal(true)}
-            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl neon-btn px-3.5 py-2 text-xs font-bold whitespace-nowrap"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Custom Food
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setShowCustomModal(true)}
+          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl neon-btn px-3.5 py-2 text-xs font-bold whitespace-nowrap"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Custom Food
+        </button>
       </div>
 
       {/* Quick Hydration Presets Strip */}
-      <section className="anime-card p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <section className="anime-card anime-card-tint-mint p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0 flex-1">
-          <div className="h-10 w-10 rounded-xl bg-blue-50 dark:bg-sky-400/10 border border-blue-200 dark:border-sky-400/30 flex items-center justify-center shrink-0">
-            <Droplets className="h-5 w-5 text-blue-700 dark:text-sky-300" />
+          <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-sky-400/10 border border-blue-200 dark:border-sky-400/30 flex items-center justify-center shrink-0">
+            <Droplets className="h-4 w-4 text-blue-700 dark:text-sky-300" />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
-              <span>Daily Hydration</span>
+              <span>Water</span>
               <span className="tabular-nums font-mono text-blue-700 dark:text-sky-300">
                 {waterMl} / {settings.waterTargetMl} ml ({waterPct}%)
               </span>
@@ -445,13 +376,13 @@ export function FoodLogger() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {HYDRATION_PRESETS.map((ml) => (
             <button
               key={ml}
               type="button"
               onClick={() => addWater(ml)}
-              className="min-h-[38px] rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0D0E1A] px-3 py-1.5 text-xs font-bold text-blue-700 dark:text-sky-300 hover:border-blue-600 whitespace-nowrap"
+              className="flex-1 sm:flex-none min-h-[38px] rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-white dark:bg-[#0D0E1A] px-3 py-1.5 text-xs font-bold text-blue-700 dark:text-sky-300 hover:border-blue-600 whitespace-nowrap"
             >
               +{ml}ml
             </button>
@@ -460,7 +391,7 @@ export function FoodLogger() {
             type="button"
             onClick={undoWater}
             disabled={!hydrationLogs?.length}
-            className="h-[38px] w-[38px] rounded-xl border border-[#E4E1D8] dark:border-slate-700 flex items-center justify-center text-slate-400 hover:text-slate-800 dark:hover:text-white disabled:opacity-35"
+            className="h-[38px] w-[38px] rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-white dark:bg-[#0D0E1A] flex items-center justify-center text-slate-400 hover:text-slate-800 dark:hover:text-white disabled:opacity-35 shrink-0"
             aria-label="Undo last hydration log"
           >
             <RotateCcw className="h-3.5 w-3.5" />
@@ -470,27 +401,27 @@ export function FoodLogger() {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <div className="lg:col-span-6 space-y-5">
-          <div className="anime-card p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E4E1D8] dark:border-slate-800">
+          <div className="anime-card p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#E4E1D8] dark:border-slate-800">
               <div className="tabular-nums text-xs text-slate-600 dark:text-slate-300">
-                Body Profile: <strong>{settings.heightCm || 172} cm</strong> ·{' '}
-                <strong>{settings.weightKg || 68} kg</strong> · BMI{' '}
-                <strong>{currentBmiInfo.bmi}</strong> ({currentBmiInfo.bmiLabel}) ·{' '}
+                BMI <strong>{currentBmiInfo.bmi}</strong> ·{' '}
                 <span className="text-blue-700 dark:text-sky-300 font-semibold">
                   {goalLabel}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={openTargetsModal}
-                className="text-xs font-bold text-rose-600 dark:text-rose-300 hover:underline inline-flex items-center gap-1 whitespace-nowrap"
-              >
-                <SlidersHorizontal className="h-3 w-3" />
-                Auto-Adjust
-              </button>
+              {onOpenBodyCalc && (
+                <button
+                  type="button"
+                  onClick={onOpenBodyCalc}
+                  className="text-xs font-bold text-rose-600 dark:text-rose-300 hover:underline inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <SlidersHorizontal className="h-3 w-3" />
+                  Auto-Adjust
+                </button>
+              )}
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <MacroRing
                 label="Calories"
                 current={totals.calories}
@@ -521,8 +452,7 @@ export function FoodLogger() {
               />
             </div>
 
-            {/* Calorie Macro Balance Bar */}
-            <div className="pt-3 border-t border-[#E4E1D8] dark:border-slate-800 space-y-1.5">
+            <div className="pt-2.5 border-t border-[#E4E1D8] dark:border-slate-800 space-y-1.5">
               <div className="tabular-nums flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
                 <span>Macro Calorie Split</span>
                 <span>
@@ -552,7 +482,7 @@ export function FoodLogger() {
             </div>
           </div>
 
-          <div className="anime-card p-5 space-y-4">
+          <div className="anime-card p-4 sm:p-5 space-y-3.5">
             <div className="flex items-center gap-1 p-1 rounded-xl bg-[#FBF9F6] dark:bg-[#0D0E1A] border border-[#E4E1D8] dark:border-slate-800">
               {MEAL_TYPES.map((mt) => (
                 <button
@@ -570,51 +500,45 @@ export function FoodLogger() {
               ))}
             </div>
 
-            {/* 1-Tap Quick Macro Presets */}
+            {/* 1-Tap Quick Macro Presets (Single horizontal swipe strip on mobile) */}
             <div className="space-y-1.5">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                 <Zap className="h-3 w-3 text-rose-500" />
-                1-Tap Macro Presets (logs to {mealType})
+                Quick Add ({mealType})
               </div>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
                 {QUICK_MACRO_PRESETS.map((preset) => (
                   <button
                     key={preset.name}
                     type="button"
                     onClick={() => handleQuickPreset(preset)}
-                    className="min-h-[34px] rounded-lg border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0D0E1A] px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-600 whitespace-nowrap"
+                    className="min-h-[34px] shrink-0 rounded-lg border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0D0E1A] px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-600 whitespace-nowrap"
                   >
-                    + {preset.name} · {preset.calories} kcal
+                    + {preset.name} ({preset.calories})
                   </button>
                 ))}
               </div>
             </div>
 
             {/* Searchable Food Library */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-100">
-                <span>Food Library ({totalFoodsCount ?? 100}+ items)</span>
-                <span className="text-[11px] font-medium text-slate-400">
-                  Tap any item to log to {mealType}
-                </span>
-              </div>
+            <div className="space-y-2">
               <div className="relative">
                 <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search Desi, breakfast, high-protein, or global foods..."
+                  placeholder="Search Desi, high-protein, or global foods..."
                   className="w-full min-h-[42px] rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0D0E1A] pl-10 pr-4 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
                 />
               </div>
 
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
                 {FOOD_FILTERS.map((f) => (
                   <button
                     key={f.key}
                     type="button"
                     onClick={() => setFoodFilter(f.key)}
-                    className={`min-h-[32px] rounded-lg px-2.5 py-1 text-[11px] font-bold border transition-colors whitespace-nowrap ${
+                    className={`min-h-[32px] shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold border transition-colors whitespace-nowrap ${
                       foodFilter === f.key
                         ? 'neon-btn border-transparent'
                         : 'border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0D0E1A] text-slate-600 dark:text-slate-300'
@@ -626,13 +550,13 @@ export function FoodLogger() {
               </div>
             </div>
 
-            <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+            <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
               {results?.map((food) => (
                 <button
                   key={food.id}
                   type="button"
                   onClick={() => handleLog(food)}
-                  className="w-full min-h-[52px] flex items-center justify-between gap-3 rounded-xl border border-[#E4E1D8] dark:border-slate-800 bg-[#FBF9F6] dark:bg-[#0D0E1A]/75 px-3.5 py-2 text-left hover:border-blue-600 transition-colors"
+                  className="w-full min-h-[50px] flex items-center justify-between gap-3 rounded-xl border border-[#E4E1D8] dark:border-slate-800 bg-[#FBF9F6] dark:bg-[#0D0E1A]/75 px-3.5 py-2 text-left hover:border-blue-600 transition-colors"
                 >
                   <div className="min-w-0">
                     <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
@@ -650,7 +574,7 @@ export function FoodLogger() {
                 </button>
               ))}
               {results && results.length === 0 && (
-                <div className="text-center py-6 space-y-2">
+                <div className="text-center py-5 space-y-2">
                   <p className="text-sm text-slate-500 dark:text-slate-400">
                     No match found{search ? ` for "${search}"` : ''}.
                   </p>
@@ -673,7 +597,7 @@ export function FoodLogger() {
         </div>
 
         {/* Grouped Meal Slots */}
-        <div className="lg:col-span-6 anime-card p-5 space-y-4">
+        <div className="lg:col-span-6 anime-card p-4 sm:p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">
               Today&apos;s Meal Slots
@@ -687,11 +611,11 @@ export function FoodLogger() {
             <div className="py-10 text-center space-y-2">
               <AnimeSticker sticker="matcha" size={44} className="mx-auto" />
               <p className="text-sm text-slate-500 dark:text-slate-400">
-                Nothing logged yet today. Tap a macro preset or search above.
+                Nothing logged yet today. Tap a preset or search to log.
               </p>
             </div>
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-3">
               {MEAL_TYPES.map((slot) => {
                 const group = groupedLogs.get(slot);
                 if (!group || group.items.length === 0) return null;
@@ -713,7 +637,7 @@ export function FoodLogger() {
                       {group.items.map((log) => (
                         <div
                           key={log.id}
-                          className="py-2 flex items-center justify-between gap-3"
+                          className="py-2 flex items-center justify-between gap-2"
                         >
                           <div className="min-w-0 flex-1">
                             <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
@@ -725,7 +649,7 @@ export function FoodLogger() {
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
                               onClick={() => adjustServings(log, -0.5)}
@@ -734,7 +658,7 @@ export function FoodLogger() {
                             >
                               <Minus className="h-3.5 w-3.5" />
                             </button>
-                            <span className="tabular-nums font-mono text-xs w-9 text-center text-slate-800 dark:text-slate-200">
+                            <span className="tabular-nums font-mono text-xs w-8 text-center text-slate-800 dark:text-slate-200">
                               ×{log.servings}
                             </span>
                             <button
@@ -765,215 +689,97 @@ export function FoodLogger() {
         </div>
       </div>
 
-      {showCustomModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-          onClick={() => setShowCustomModal(false)}
-        >
-          <form
-            onSubmit={handleCreateCustomFood}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md anime-card p-5 space-y-4 shadow-2xl"
+      {/* Viewport-Centered Portal Custom Food Modal */}
+      {showCustomModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4"
+            onClick={() => setShowCustomModal(false)}
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-900 dark:text-slate-50">
-                Create Custom Food
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowCustomModal(false)}
-                className="p-2 text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                aria-label="Close"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
-                  Food Name
-                </label>
-                <input
-                  required
-                  value={cfName}
-                  onChange={(e) => setCfName(e.target.value)}
-                  placeholder="e.g., Matcha Protein Smoothie"
-                  className="w-full min-h-[42px] rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0D0E1A] px-3.5 text-sm text-slate-900 dark:text-slate-100"
-                />
+            <form
+              onSubmit={handleCreateCustomFood}
+              onClick={(e) => e.stopPropagation()}
+              className="animate-modal-pop w-full max-w-md max-h-[90dvh] overflow-y-auto anime-card neon-frame p-5 space-y-4 shadow-2xl"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Create Custom Food"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-bold text-slate-900 dark:text-slate-50">
+                  Create Custom Food
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowCustomModal(false)}
+                  className="p-2 text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg"
+                  aria-label="Close"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-3">
                 <div>
                   <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
-                    Serving Size
+                    Food Name
                   </label>
                   <input
-                    value={cfServing}
-                    onChange={(e) => setCfServing(e.target.value)}
-                    placeholder="1 bowl"
+                    required
+                    value={cfName}
+                    onChange={(e) => setCfName(e.target.value)}
+                    placeholder="e.g., Matcha Protein Smoothie"
                     className="w-full min-h-[42px] rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0D0E1A] px-3.5 text-sm text-slate-900 dark:text-slate-100"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
-                    Category
-                  </label>
-                  <select
-                    value={cfCategory}
-                    onChange={(e) =>
-                      setCfCategory(e.target.value as 'desi' | 'international')
-                    }
-                    className="w-full min-h-[42px] rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0D0E1A] px-3 text-sm text-slate-900 dark:text-slate-100"
-                  >
-                    <option value="desi">Desi</option>
-                    <option value="international">International</option>
-                  </select>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                      Serving Size
+                    </label>
+                    <input
+                      value={cfServing}
+                      onChange={(e) => setCfServing(e.target.value)}
+                      placeholder="1 bowl"
+                      className="w-full min-h-[42px] rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0D0E1A] px-3.5 text-sm text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                      Category
+                    </label>
+                    <select
+                      value={cfCategory}
+                      onChange={(e) =>
+                        setCfCategory(e.target.value as 'desi' | 'international')
+                      }
+                      className="w-full min-h-[42px] rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0D0E1A] px-3 text-sm text-slate-900 dark:text-slate-100"
+                    >
+                      <option value="desi">Desi</option>
+                      <option value="international">International</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <NumberField label="Calories" value={cfCalories} onChange={setCfCalories} />
+                  <NumberField label="Protein (g)" value={cfProtein} onChange={setCfProtein} />
+                  <NumberField label="Carbs (g)" value={cfCarbs} onChange={setCfCarbs} />
+                  <NumberField label="Fat (g)" value={cfFat} onChange={setCfFat} />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <NumberField label="Calories" value={cfCalories} onChange={setCfCalories} />
-                <NumberField label="Protein (g)" value={cfProtein} onChange={setCfProtein} />
-                <NumberField label="Carbs (g)" value={cfCarbs} onChange={setCfCarbs} />
-                <NumberField label="Fat (g)" value={cfFat} onChange={setCfFat} />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              className="w-full min-h-[44px] rounded-xl neon-btn font-bold text-sm"
-            >
-              Save &amp; Log Food
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* Body Profile & Smart Macro Calculator Modal */}
-      {showTargetsModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 overflow-y-auto"
-          onClick={() => setShowTargetsModal(false)}
-        >
-          <form
-            onSubmit={handleSaveTargets}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg anime-card p-5 space-y-4 shadow-2xl my-auto"
-          >
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900 dark:text-slate-50">
-                  Smart Macro &amp; Hydration Calculator
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Calculates Mifflin-St Jeor TDEE &amp; optimal protein/carbs/fats from height &amp; weight.
-                </p>
-              </div>
               <button
-                type="button"
-                onClick={() => setShowTargetsModal(false)}
-                className="p-2 text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                aria-label="Close"
+                type="submit"
+                className="w-full min-h-[44px] rounded-xl neon-btn font-bold text-sm"
               >
-                <X className="h-4 w-4" />
+                Save &amp; Log Food
               </button>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <NumberField label="Height (cm)" value={bHeight} onChange={setBHeight} />
-              <NumberField label="Weight (kg)" value={bWeight} onChange={setBWeight} />
-              <NumberField label="Age" value={bAge} onChange={setBAge} />
-              <div>
-                <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
-                  Sex
-                </label>
-                <select
-                  value={bSex}
-                  onChange={(e) => setBSex(e.target.value as BiologicalSex)}
-                  className="w-full min-h-[42px] rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0D0E1A] px-3 text-sm text-slate-900 dark:text-slate-100"
-                >
-                  <option value="male">Male</option>
-                  <option value="female">Female</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
-                  Activity Level
-                </label>
-                <select
-                  value={bActivity}
-                  onChange={(e) => setBActivity(e.target.value as ActivityLevel)}
-                  className="w-full min-h-[42px] rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0D0E1A] px-3 text-sm text-slate-900 dark:text-slate-100"
-                >
-                  <option value="sedentary">Sedentary (Desk / Little exercise)</option>
-                  <option value="light">Light (1-2 workouts/wk)</option>
-                  <option value="moderate">Moderate (3-4 workouts/wk)</option>
-                  <option value="active">Active (5-6 workouts/wk)</option>
-                  <option value="athlete">Athlete (Daily intense)</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
-                  Goal
-                </label>
-                <select
-                  value={bGoal}
-                  onChange={(e) => setBGoal(e.target.value as FitnessGoal)}
-                  className="w-full min-h-[42px] rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0D0E1A] px-3 text-sm text-slate-900 dark:text-slate-100"
-                >
-                  <option value="lose">Lose Fat (-400 kcal, 2.0g/kg P)</option>
-                  <option value="maintain">Maintain Weight (1.6g/kg P)</option>
-                  <option value="gain">Build Muscle (+300 kcal, 2.0g/kg P)</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Live Recommendation Card */}
-            <div className="rounded-xl border border-blue-200 dark:border-sky-400/30 bg-blue-50/60 dark:bg-sky-400/10 p-3.5 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="tabular-nums text-xs font-bold text-blue-800 dark:text-sky-200">
-                  BMI {recommendation.bmi} ({recommendation.bmiLabel}) · TDEE{' '}
-                  {recommendation.tdee} kcal
-                </div>
-                <button
-                  type="button"
-                  onClick={applyRecommendedToFields}
-                  className="min-h-[34px] inline-flex items-center gap-1 rounded-lg neon-btn px-3 py-1 text-[11px] font-bold whitespace-nowrap"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  Apply Suggested
-                </button>
-              </div>
-              <div className="tabular-nums text-xs text-slate-700 dark:text-slate-200">
-                Suggested: <strong>{recommendation.calories} kcal</strong> · P{' '}
-                <strong>{recommendation.protein}g</strong> · C{' '}
-                <strong>{recommendation.carbs}g</strong> · F{' '}
-                <strong>{recommendation.fat}g</strong> · Water{' '}
-                <strong>{recommendation.waterMl}ml</strong>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-              <NumberField label="Calories" value={tCal} onChange={setTCal} />
-              <NumberField label="Protein (g)" value={tProt} onChange={setTProt} />
-              <NumberField label="Carbs (g)" value={tCarb} onChange={setTCarb} />
-              <NumberField label="Fat (g)" value={tFat} onChange={setTFat} />
-              <NumberField label="Water (ml)" value={tWater} onChange={setTWater} />
-            </div>
-
-            <button
-              type="submit"
-              className="w-full min-h-[44px] rounded-xl neon-btn font-bold text-sm"
-            >
-              Save Body Stats &amp; Targets
-            </button>
-          </form>
-        </div>
-      )}
+            </form>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

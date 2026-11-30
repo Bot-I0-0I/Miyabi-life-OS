@@ -26,6 +26,7 @@ import {
   requestNotificationPermission,
   sendAppNotification,
 } from '../lib/notifications';
+import { syncTodayWinterArcProgress } from '../lib/metrics';
 import { playSuccessChime } from '../lib/sfx';
 import { AnimeSticker } from './AnimeSticker';
 
@@ -89,6 +90,10 @@ export function WinterArcView() {
   useEffect(() => {
     setPermStatus(getNotificationPermission());
   }, []);
+
+  useEffect(() => {
+    void syncTodayWinterArcProgress(today);
+  }, [today, todayStudy?.length, todayHydration?.length, todayWorkout?.completedAt, todayFood, todayCheckIn]);
 
   const timeline = useMemo(() => {
     const logMap = new Map(arcLogs?.map((l) => [l.date, l]) ?? []);
@@ -271,7 +276,7 @@ export function WinterArcView() {
   return (
     <div className="space-y-5">
       {/* Header Banner */}
-      <section className="anime-card neon-frame p-5 sm:p-6">
+      <section className="anime-card anime-card-tint-cobalt neon-frame p-4 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
             <AnimeSticker sticker="moon" size={42} />
@@ -487,7 +492,7 @@ export function WinterArcView() {
             )}
           </div>
 
-          <div className="grid grid-cols-10 gap-1.5">
+          <div className="grid grid-cols-9 sm:grid-cols-10 gap-1 sm:gap-1.5">
             {timeline.map((d, idx) => {
               const isSelected = inspectedDate === d.date;
               const partial =

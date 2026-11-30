@@ -9,14 +9,25 @@ import React, {
 } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  buildOnDeviceSuggestions,
+  type CompanionMark,
+  type CompanionSuggestion,
+} from '../lib/companionAI';
+import {
   db,
   DEFAULT_SETTINGS,
   getLocalDateStr,
   type CompanionType,
+  type UIMode,
   type UserSettings,
 } from '../lib/db';
 import { getContextAwareQuote, type ContextQuoteInput } from '../lib/quotes';
-import { playEnergyBoostSound } from '../lib/sfx';
+import {
+  playCompanionSignatureSound,
+  playKawaiiPoseSound,
+  playReactionPopSound,
+  playUISwitchSound,
+} from '../lib/sfx';
 
 export type CompanionMood =
   | 'idle'
@@ -29,6 +40,13 @@ export type CompanionMood =
   | 'alert'
   | 'cheer';
 
+export type IdlePose =
+  | 'center'
+  | 'look-left'
+  | 'look-right'
+  | 'tilt-curious'
+  | 'nod';
+
 export const MOOD_TO_INDEX: Record<CompanionMood, number> = {
   idle: 0,
   love: 1,
@@ -40,6 +58,161 @@ export const MOOD_TO_INDEX: Record<CompanionMood, number> = {
   alert: 7,
   cheer: 8,
 };
+
+export type MiyabiPose =
+  | 'wave'
+  | 'point'
+  | 'sleep'
+  | 'worried'
+  | 'celebrate'
+  | 'sit'
+  | 'twirl'
+  | 'heart'
+  | 'peek'
+  | 'wink'
+  | 'think'
+  | 'dance'
+  | 'reading'
+  | 'tea'
+  | 'stretch'
+  | 'surprised';
+
+export const MIYABI_POSE_ORDER: MiyabiPose[] = [
+  'wave',
+  'reading',
+  'tea',
+  'stretch',
+  'surprised',
+  'heart',
+  'twirl',
+  'wink',
+  'dance',
+  'celebrate',
+  'point',
+  'think',
+  'peek',
+  'worried',
+  'sleep',
+  'sit',
+];
+
+export const MIYABI_POSE_LABELS: Record<MiyabiPose, string> = {
+  wave: 'Happy Wave',
+  reading: 'Reading Book',
+  tea: 'Drinking Tea',
+  stretch: 'Stretching',
+  surprised: 'Surprised',
+  point: 'Pointing',
+  sleep: 'Sleeping',
+  worried: 'Sad / Worried',
+  celebrate: 'Celebrating',
+  sit: 'Sitting Neutral',
+  twirl: 'Idol Twirl',
+  heart: 'Heart Crush',
+  peek: 'Shy Peek',
+  wink: 'Star Wink',
+  think: 'Curious Think',
+  dance: 'Happy Dance',
+};
+
+export const MIYABI_POSE_TO_MOOD: Record<MiyabiPose, CompanionMood> = {
+  wave: 'cheer',
+  reading: 'idle',
+  tea: 'blush',
+  stretch: 'cheer',
+  surprised: 'surprised',
+  point: 'alert',
+  sleep: 'sleepy',
+  worried: 'blush',
+  celebrate: 'celebrate',
+  sit: 'idle',
+  twirl: 'excited',
+  heart: 'love',
+  peek: 'blush',
+  wink: 'cheer',
+  think: 'surprised',
+  dance: 'excited',
+};
+
+export function resolveMiyabiPose(
+  mood: CompanionMood,
+  idlePose: IdlePose,
+  allowIdleVariation: boolean,
+  overridePose?: MiyabiPose | null
+): MiyabiPose {
+  if (overridePose) return overridePose;
+  if (mood === 'love') return 'heart';
+  if (mood === 'excited') return 'dance';
+  if (mood === 'surprised') return 'surprised';
+  if (mood === 'cheer') return 'wave';
+  if (mood === 'alert') return 'point';
+  if (mood === 'sleepy') return 'sleep';
+  if (mood === 'blush') return 'worried';
+  if (mood === 'celebrate') return 'celebrate';
+  if (allowIdleVariation) {
+    if (idlePose === 'look-left') return 'peek';
+    if (idlePose === 'look-right') return 'point';
+    if (idlePose === 'tilt-curious') return 'think';
+    if (idlePose === 'nod') return 'wink';
+    const hour = new Date().getHours();
+    if (hour >= 23 || hour < 5) return 'sleep';
+  }
+  return 'sit';
+}
+
+export const UI_MODE_ORDER: UIMode[] = [
+  'studio',
+  'visual-novel',
+  'kawaii-journal',
+  'cyber-manga',
+];
+
+export const UI_MODE_META: Record<
+  UIMode,
+  { label: string; shortLabel: string; tagline: string }
+> = {
+  studio: {
+    label: 'Studio Bento',
+    shortLabel: 'Studio',
+    tagline: 'Clean modern bento workspace',
+  },
+  'visual-novel': {
+    label: 'Visual Novel HUD',
+    shortLabel: 'VN Stage',
+    tagline: 'Anime dialogue stage & quest log',
+  },
+  'kawaii-journal': {
+    label: 'Kawaii Sticker Journal',
+    shortLabel: 'Kawaii',
+    tagline: 'Pastel stationery & ribbon cards',
+  },
+  'cyber-manga': {
+    label: 'Cyber Manga HUD',
+    shortLabel: 'Manga',
+    tagline: 'Angled comic panels & bold ink',
+  },
+};
+
+const MOOD_LABELS: Record<CompanionMood, string> = {
+  idle: 'Poised',
+  love: 'Warm',
+  excited: 'Energized',
+  surprised: 'Alert',
+  celebrate: 'Proud',
+  blush: 'Gentle',
+  sleepy: 'Calm',
+  alert: 'Watchful',
+  cheer: 'Upbeat',
+};
+
+const INTERACTIVE_MOODS: CompanionMood[] = [
+  'idle',
+  'cheer',
+  'excited',
+  'love',
+  'celebrate',
+  'blush',
+];
 
 export const COMPANION_INFO: Record<
   CompanionType,
@@ -97,7 +270,12 @@ const BOND_STORAGE_KEY = 'lifeos_companion_bond_xp_v1';
 interface CompanionContextValue {
   settings: UserSettings;
   mood: CompanionMood;
+  moodLabel: string;
+  idlePose: IdlePose;
+  activePoseOverride: MiyabiPose | null;
+  activeMark: CompanionMark | null;
   message: string;
+  activeSuggestion: CompanionSuggestion | null;
   bondXp: number;
   bondLevel: number;
   energyBoostNonce: number;
@@ -107,7 +285,18 @@ interface CompanionContextValue {
     customMessage?: string,
     durationMs?: number
   ) => void;
+  triggerPose: (
+    pose: MiyabiPose,
+    customMessage?: string,
+    durationMs?: number,
+    options?: { silent?: boolean }
+  ) => void;
   triggerEnergyBoost: (ctx?: ContextQuoteInput) => Promise<string>;
+  refreshSuggestion: (activeTab?: string) => Promise<CompanionSuggestion | null>;
+  cycleMoodBadge: () => void;
+  cycleUIMode: () => Promise<UIMode>;
+  setUIMode: (mode: UIMode) => Promise<void>;
+  clearActiveMark: () => void;
   updateSettings: (patch: Partial<UserSettings>) => Promise<void>;
 }
 
@@ -121,6 +310,13 @@ export function CompanionProvider({ children }: { children: React.ReactNode }) {
   );
 
   const [mood, setMood] = useState<CompanionMood>('idle');
+  const [moodLabel, setMoodLabel] = useState<string>('Poised');
+  const [idlePose, setIdlePose] = useState<IdlePose>('center');
+  const [activePoseOverride, setActivePoseOverride] =
+    useState<MiyabiPose | null>(null);
+  const [activeMark, setActiveMark] = useState<CompanionMark | null>(null);
+  const [activeSuggestion, setActiveSuggestion] =
+    useState<CompanionSuggestion | null>(null);
   const [message, setMessage] = useState<string>(
     COMPANION_INFO[settings.companion]?.greetings[0] ??
       COMPANION_INFO.miyabi.greetings[0]
@@ -137,13 +333,18 @@ export function CompanionProvider({ children }: { children: React.ReactNode }) {
   });
 
   const timerRef = useRef<number | null>(null);
+  const poseTimerRef = useRef<number | null>(null);
   const boostTimerRef = useRef<number | null>(null);
+  const markTimerRef = useRef<number | null>(null);
+  const suggestionIndexRef = useRef(0);
+  const idleTickRef = useRef(0);
 
   useEffect(() => {
     const root = document.documentElement;
     const isDark = settings.theme === 'dark';
     root.classList.toggle('dark', isDark);
     root.setAttribute('data-neon', settings.neonAccent ?? 'cobalt');
+    root.setAttribute('data-ui', settings.uiMode ?? 'studio');
 
     const effectiveMotion = !settings.animationsEnabled
       ? 'off'
@@ -157,6 +358,7 @@ export function CompanionProvider({ children }: { children: React.ReactNode }) {
   }, [
     settings.theme,
     settings.neonAccent,
+    settings.uiMode,
     settings.animationLevel,
     settings.animationsEnabled,
   ]);
@@ -168,18 +370,36 @@ export function CompanionProvider({ children }: { children: React.ReactNode }) {
     setMessage(info.greetings[idx] ?? info.greetings[0]);
   }, [settings.companion]);
 
+  const showFloatingMark = useCallback(
+    (mark: CompanionMark, durationMs = 5200) => {
+      if (markTimerRef.current) window.clearTimeout(markTimerRef.current);
+      setActiveMark(mark);
+      markTimerRef.current = window.setTimeout(() => {
+        setActiveMark(null);
+      }, durationMs);
+    },
+    []
+  );
+
+  const clearActiveMark = useCallback(() => {
+    if (markTimerRef.current) window.clearTimeout(markTimerRef.current);
+    setActiveMark(null);
+  }, []);
+
   const triggerMood = useCallback(
-    (nextMood: CompanionMood, customMessage?: string, durationMs = 3600) => {
+    (nextMood: CompanionMood, customMessage?: string, durationMs = 3800) => {
       if (timerRef.current) {
         window.clearTimeout(timerRef.current);
       }
       setMood(nextMood);
+      setMoodLabel(MOOD_LABELS[nextMood] ?? 'Poised');
       if (customMessage) {
         setMessage(customMessage);
       }
       if (nextMood !== 'idle') {
         timerRef.current = window.setTimeout(() => {
           setMood('idle');
+          setMoodLabel('Poised');
           const info =
             COMPANION_INFO[settings.companion] ?? COMPANION_INFO.miyabi;
           setMessage(
@@ -190,6 +410,142 @@ export function CompanionProvider({ children }: { children: React.ReactNode }) {
     },
     [settings.companion]
   );
+
+  const triggerPose = useCallback(
+    (
+      pose: MiyabiPose,
+      customMessage?: string,
+      durationMs = 4800,
+      options?: { silent?: boolean }
+    ) => {
+      if (poseTimerRef.current) {
+        window.clearTimeout(poseTimerRef.current);
+      }
+      setActivePoseOverride(pose);
+      if (!options?.silent) {
+        playKawaiiPoseSound(pose);
+      }
+      const nextMood = MIYABI_POSE_TO_MOOD[pose];
+      triggerMood(
+        nextMood,
+        customMessage ?? `Miyabi pose: ${MIYABI_POSE_LABELS[pose]}!`,
+        durationMs
+      );
+      if (pose === 'heart' || pose === 'twirl' || pose === 'wink' || pose === 'stretch') {
+        showFloatingMark('spark', Math.min(durationMs, 3800));
+      } else if (pose === 'dance' || pose === 'wave' || pose === 'reading') {
+        showFloatingMark('note', Math.min(durationMs, 3800));
+      } else if (pose === 'tea') {
+        showFloatingMark('idea', Math.min(durationMs, 3800));
+      } else if (pose === 'surprised') {
+        showFloatingMark('!', Math.min(durationMs, 3800));
+      } else if (pose === 'think') {
+        showFloatingMark('?', Math.min(durationMs, 3800));
+      }
+      poseTimerRef.current = window.setTimeout(() => {
+        setActivePoseOverride(null);
+      }, durationMs);
+    },
+    [triggerMood, showFloatingMark]
+  );
+
+  const refreshSuggestion = useCallback(
+    async (activeTab?: string): Promise<CompanionSuggestion | null> => {
+      try {
+        const info = COMPANION_INFO[settings.companion] ?? COMPANION_INFO.miyabi;
+        const list = await buildOnDeviceSuggestions(info.name, activeTab);
+        if (!list.length) return null;
+        const picked = list[suggestionIndexRef.current % list.length];
+        suggestionIndexRef.current += 1;
+        setActiveSuggestion(picked);
+        setMoodLabel(picked.moodLabel);
+        showFloatingMark(picked.mark, 7000);
+        return picked;
+      } catch {
+        return null;
+      }
+    },
+    [settings.companion, showFloatingMark]
+  );
+
+  // Initial suggestion warm-up
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      void refreshSuggestion();
+    }, 1800);
+    return () => window.clearTimeout(id);
+  }, [refreshSuggestion]);
+
+  // Autonomous living idle loop: looking around, subtle reactions, & periodic AI tips
+  useEffect(() => {
+    const motionDisabled =
+      !settings.animationsEnabled || settings.animationLevel === 'off';
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (motionDisabled || prefersReduced) {
+      setIdlePose('center');
+      return;
+    }
+
+    const poses: IdlePose[] = [
+      'look-left',
+      'center',
+      'look-right',
+      'tilt-curious',
+      'center',
+      'nod',
+    ];
+
+    const runTick = () => {
+      if (document.hidden || isEnergyBoosting) return;
+      idleTickRef.current += 1;
+      const step = idleTickRef.current;
+
+      const nextPose = poses[step % poses.length];
+      setIdlePose(nextPose);
+
+      // Periodic floating reaction marks while looking around or idling
+      if (nextPose === 'tilt-curious') {
+        showFloatingMark('?', 3400);
+        if (mood === 'idle') setMoodLabel('Curious');
+      } else if (nextPose === 'nod') {
+        showFloatingMark('note', 3200);
+        if (mood === 'idle') setMoodLabel('Calm');
+      } else if (nextPose === 'center' && mood === 'idle') {
+        setMoodLabel('Poised');
+      }
+
+      // Every 4th tick (~24s), silently update on-device AI tip & pop 💡 mark
+      if (step % 4 === 0) {
+        void refreshSuggestion();
+      }
+    };
+
+    const interval = window.setInterval(runTick, 6200);
+    return () => window.clearInterval(interval);
+  }, [
+    settings.animationsEnabled,
+    settings.animationLevel,
+    isEnergyBoosting,
+    mood,
+    refreshSuggestion,
+    showFloatingMark,
+  ]);
+
+  const cycleMoodBadge = useCallback(() => {
+    const idx = INTERACTIVE_MOODS.indexOf(mood);
+    const next = INTERACTIVE_MOODS[(idx + 1) % INTERACTIVE_MOODS.length];
+    const quote = getContextAwareQuote(
+      { companionName: COMPANION_INFO[settings.companion]?.name ?? 'Miyabi' },
+      message
+    );
+    playReactionPopSound(next === 'excited' ? 'idea' : 'curious');
+    setIdlePose(next === 'cheer' ? 'nod' : 'tilt-curious');
+    showFloatingMark(next === 'love' ? 'spark' : 'note', 3800);
+    triggerMood(next, quote.text, 4400);
+  }, [mood, settings.companion, message, showFloatingMark, triggerMood]);
 
   const triggerEnergyBoost = useCallback(
     async (ctx: ContextQuoteInput = {}) => {
@@ -220,18 +576,52 @@ export function CompanionProvider({ children }: { children: React.ReactNode }) {
         message
       );
 
-      const boostMoods: CompanionMood[] = ['excited', 'cheer', 'celebrate', 'love'];
-      const chosenMood =
+      const joyfulPoses: MiyabiPose[] = [
+        'wave',
+        'twirl',
+        'heart',
+        'celebrate',
+        'wink',
+        'dance',
+      ];
+      const chosenPose =
         studyPct >= 100
           ? 'celebrate'
-          : boostMoods[Math.floor(Math.random() * boostMoods.length)];
+          : joyfulPoses[Math.floor(Math.random() * joyfulPoses.length)];
+      const chosenMood = MIYABI_POSE_TO_MOOD[chosenPose];
+      const soundVariant =
+        chosenPose === 'heart'
+          ? 'heart'
+          : chosenPose === 'twirl' ||
+            chosenPose === 'celebrate' ||
+            chosenPose === 'dance'
+          ? 'sparkle'
+          : 'greeting';
 
-      playEnergyBoostSound();
+      // Play sugary kawaii chirp + sparkle chime on tap
+      playCompanionSignatureSound(settings.companion, {
+        soundStyle: settings.companionSoundStyle ?? 'voice',
+        variant: soundVariant,
+      });
+
+      if (settings.companion === 'miyabi') {
+        if (poseTimerRef.current) window.clearTimeout(poseTimerRef.current);
+        setActivePoseOverride(chosenPose);
+        poseTimerRef.current = window.setTimeout(() => {
+          setActivePoseOverride(null);
+        }, 4600);
+      } else {
+        setActivePoseOverride(null);
+      }
+
       setEnergyBoostNonce((n) => n + 1);
       setIsEnergyBoosting(true);
+      setIdlePose('nod');
+      showFloatingMark('spark', 3600);
       if (boostTimerRef.current) window.clearTimeout(boostTimerRef.current);
       boostTimerRef.current = window.setTimeout(() => {
         setIsEnergyBoosting(false);
+        setIdlePose('center');
       }, 720);
 
       setBondXp((prev) => {
@@ -244,15 +634,19 @@ export function CompanionProvider({ children }: { children: React.ReactNode }) {
         return next;
       });
 
-      triggerMood(chosenMood, quote.text, 4400);
+      triggerMood(chosenMood, quote.text, 4600);
+      void refreshSuggestion(ctx.activeTab);
       return quote.text;
     },
     [
       settings.companion,
+      settings.companionSoundStyle,
       settings.dailyStudyGoalMinutes,
       settings.waterTargetMl,
       message,
       triggerMood,
+      showFloatingMark,
+      refreshSuggestion,
     ]
   );
 
@@ -264,6 +658,24 @@ export function CompanionProvider({ children }: { children: React.ReactNode }) {
     await db.userSettings.put({ ...current, ...patch, id: 1 });
   }, []);
 
+  const setUIMode = useCallback(
+    async (mode: UIMode) => {
+      playUISwitchSound();
+      await updateSettings({ uiMode: mode });
+      const label = UI_MODE_META[mode]?.label ?? 'Studio Bento';
+      triggerMood('cheer', `Switched full layout to ${label}!`, 3200);
+    },
+    [updateSettings, triggerMood]
+  );
+
+  const cycleUIMode = useCallback(async () => {
+    const current = settings.uiMode ?? 'studio';
+    const idx = UI_MODE_ORDER.indexOf(current);
+    const next = UI_MODE_ORDER[(idx + 1) % UI_MODE_ORDER.length];
+    await setUIMode(next);
+    return next;
+  }, [settings.uiMode, setUIMode]);
+
   const bondLevel = Math.floor(bondXp / 25) + 1;
 
   return (
@@ -271,13 +683,24 @@ export function CompanionProvider({ children }: { children: React.ReactNode }) {
       value={{
         settings,
         mood,
+        moodLabel,
+        idlePose,
+        activePoseOverride,
+        activeMark,
         message,
+        activeSuggestion,
         bondXp,
         bondLevel,
         energyBoostNonce,
         isEnergyBoosting,
         triggerMood,
+        triggerPose,
         triggerEnergyBoost,
+        refreshSuggestion,
+        cycleMoodBadge,
+        cycleUIMode,
+        setUIMode,
+        clearActiveMark,
         updateSettings,
       }}
     >

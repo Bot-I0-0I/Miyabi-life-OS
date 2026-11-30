@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
+  Cpu,
   Download,
+  Globe,
+  Layers,
   Lock,
   Moon,
   Sparkles,
@@ -10,21 +13,30 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { COMPANION_INFO, useCompanion } from '../context/CompanionContext';
+import {
+  COMPANION_INFO,
+  UI_MODE_META,
+  UI_MODE_ORDER,
+  useCompanion,
+} from '../context/CompanionContext';
+import { resolveAIProxyEndpoint } from '../lib/ai';
 import {
   calculateRecommendedMacros,
   exportAllData,
   getLocalDateStr,
   importAllData,
   type ActivityLevel,
+  type AIMode,
+  type AITone,
   type AnimationLevel,
   type BiologicalSex,
+  type CompanionSoundStyle,
   type CompanionType,
   type FitnessGoal,
   type NeonAccent,
 } from '../lib/db';
 import { lockScreenWidget } from '../lib/lockScreenWidget';
-import { playSuccessChime } from '../lib/sfx';
+import { playCompanionSignatureSound, playSuccessChime } from '../lib/sfx';
 import { CompanionAvatar } from './CompanionMascot';
 import { PWAInstallButton } from './PWAControls';
 
@@ -44,11 +56,21 @@ const MOTION_LEVELS: { key: AnimationLevel; label: string; hint: string }[] = [
 ];
 
 export function SettingsView() {
-  const { settings, updateSettings, triggerMood, triggerEnergyBoost } =
-    useCompanion();
+  const {
+    settings,
+    updateSettings,
+    setUIMode,
+    triggerMood,
+    triggerEnergyBoost,
+  } = useCompanion();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [userName, setUserName] = useState(settings.userName);
+  const [aiProxyUrl, setAiProxyUrl] = useState(settings.aiProxyUrl ?? '');
+  const [proxyNotice, setProxyNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [studyGoalMins, setStudyGoalMins] = useState(
     String(settings.dailyStudyGoalMinutes)
   );
@@ -78,6 +100,7 @@ export function SettingsView() {
 
   useEffect(() => {
     setUserName(settings.userName);
+    setAiProxyUrl(settings.aiProxyUrl ?? '');
     setStudyGoalMins(String(settings.dailyStudyGoalMinutes));
     setFocusMins(String(settings.defaultFocusMinutes));
     setBreakMins(String(settings.defaultBreakMinutes));
@@ -93,6 +116,30 @@ export function SettingsView() {
     setActivityLevel(settings.activityLevel || 'moderate');
     setFitnessGoal(settings.fitnessGoal || 'maintain');
   }, [settings]);
+
+  const handleSaveProxyUrl = async () => {
+    const trimmed = aiProxyUrl.trim();
+    if (!trimmed) {
+      await updateSettings({ aiProxyUrl: '' });
+      setProxyNotice({
+        type: 'success',
+        text: 'Using default /api/summary server route.',
+      });
+      playSuccessChime();
+      return;
+    }
+    const check = resolveAIProxyEndpoint(trimmed);
+    if (check.error) {
+      setProxyNotice({ type: 'error', text: check.error });
+      return;
+    }
+    await updateSettings({ aiProxyUrl: trimmed });
+    setProxyNotice({
+      type: 'success',
+      text: 'Custom AI proxy endpoint saved.',
+    });
+    playSuccessChime();
+  };
 
   const selectCompanion = async (companion: CompanionType) => {
     await updateSettings({ companion });
@@ -215,9 +262,55 @@ export function SettingsView() {
           Settings &amp; Personalization
         </h1>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Soft Alabaster theme · Accent contrast · 2D anime cast · Lock-screen widget &amp; backup
+          Complete UI Layouts · Theme &amp; Accent · 2D Anime Cast · AI Proxy &amp; Backup
         </p>
       </div>
+
+      {/* Complete UI Layout Switcher */}
+      <section className="anime-card p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-slate-50 flex items-center gap-2">
+              <Layers className="h-4 w-4 text-blue-700 dark:text-sky-300" />
+              Complete UI Layout Mode
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Replaces the entire interface layout, card geometry, hero stage &amp; medal styling—not just colors.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {UI_MODE_ORDER.map((modeKey) => {
+            const meta = UI_MODE_META[modeKey];
+            const active = (settings.uiMode ?? 'studio') === modeKey;
+            return (
+              <button
+                key={modeKey}
+                type="button"
+                onClick={() => void setUIMode(modeKey)}
+                className={`rounded-2xl border p-3.5 text-left transition-all flex flex-col justify-between gap-2 ${
+                  active
+                    ? 'neon-btn border-transparent shadow-sm'
+                    : 'border-[#E4E1D8] dark:border-slate-800 bg-[#FBF9F6] dark:bg-[#0D0E1A] text-slate-800 dark:text-slate-100 hover:border-blue-600'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold">{meta.label}</span>
+                  {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                </div>
+                <p
+                  className={`text-[11px] leading-relaxed ${
+                    active ? 'text-white/90' : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {meta.tagline}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Theme, Accent & Motion Controls */}
       <section className="anime-card p-5 space-y-5">
@@ -355,6 +448,202 @@ export function SettingsView() {
             <Lock className="h-3.5 w-3.5 text-blue-700 dark:text-sky-300" />
             Lock-Screen Widget: {settings.lockScreenWidgetEnabled ? 'Active' : 'Off'}
           </button>
+        </div>
+      </section>
+
+      {/* AI Coach Engine & Companion Audio */}
+      <section className="anime-card p-5 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-slate-50 flex items-center gap-2">
+              <Cpu className="h-4 w-4 text-blue-700 dark:text-sky-300" />
+              AI Coach Engine &amp; Companion Audio
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Choose how Weekly Insights are generated and customize Miyabi&apos;s chime.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const variants = [
+                'greeting',
+                'heart',
+                'sparkle',
+                'reading',
+                'tea',
+                'stretch',
+                'surprised',
+              ] as const;
+              const pick = variants[Math.floor(Math.random() * variants.length)];
+              playCompanionSignatureSound('miyabi', {
+                soundStyle: settings.companionSoundStyle ?? 'voice',
+                variant: pick,
+              });
+            }}
+            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0D0E1A] px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-sky-300 hover:border-blue-600 whitespace-nowrap"
+          >
+            <Volume2 className="h-3.5 w-3.5" />
+            Preview Cute Sound
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          {/* AI Engine Mode */}
+          <div>
+            <div className="text-xs font-bold text-slate-700 dark:text-slate-200 mb-2">
+              AI Coach Engine
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { key: 'auto', label: 'Auto' },
+                  { key: 'on-device', label: 'On-Device' },
+                  { key: 'server', label: 'Server API' },
+                ] as { key: AIMode; label: string }[]
+              ).map((opt) => {
+                const active = (settings.aiMode ?? 'auto') === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => updateSettings({ aiMode: opt.key })}
+                    className={`min-h-[44px] rounded-xl border px-2 py-2 text-xs font-bold transition-all whitespace-nowrap ${
+                      active
+                        ? 'neon-btn border-transparent'
+                        : 'bg-[#FBF9F6] dark:bg-[#0D0E1A] text-slate-700 dark:text-slate-300 border-[#E4E1D8] dark:border-slate-800'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
+              Server API calls <code className="font-mono">/api/summary</code> or your custom proxy below with server-side <code className="font-mono">GEMINI_API_KEY</code>. On-Device runs offline on GitHub Pages.
+            </p>
+          </div>
+
+          {/* Coaching Tone */}
+          <div>
+            <div className="text-xs font-bold text-slate-700 dark:text-slate-200 mb-2">
+              Coaching Style
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { key: 'balanced', label: 'Balanced' },
+                  { key: 'tactical', label: 'Tactical' },
+                  { key: 'gentle', label: 'Gentle' },
+                ] as { key: AITone; label: string }[]
+              ).map((opt) => {
+                const active = (settings.aiTone ?? 'balanced') === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => updateSettings({ aiTone: opt.key })}
+                    className={`min-h-[44px] rounded-xl border px-2 py-2 text-xs font-bold transition-all whitespace-nowrap ${
+                      active
+                        ? 'neon-btn border-transparent'
+                        : 'bg-[#FBF9F6] dark:bg-[#0D0E1A] text-slate-700 dark:text-slate-300 border-[#E4E1D8] dark:border-slate-800'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
+              Tailors weekly insights and next-step prompts to your preferred feedback tone.
+            </p>
+          </div>
+
+          {/* Companion Tap Sound */}
+          <div>
+            <div className="text-xs font-bold text-slate-700 dark:text-slate-200 mb-2">
+              Miyabi Synthesized Audio
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { key: 'voice', label: 'Miyabi Voice + Chime' },
+                  { key: 'melodic', label: 'Sparkle Chime Only' },
+                ] as { key: CompanionSoundStyle; label: string }[]
+              ).map((opt) => {
+                const active = (settings.companionSoundStyle ?? 'voice') === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => {
+                      updateSettings({ companionSoundStyle: opt.key });
+                      playCompanionSignatureSound('miyabi', {
+                        soundStyle: opt.key,
+                      });
+                    }}
+                    className={`min-h-[44px] rounded-xl border px-2.5 py-2 text-xs font-bold transition-all whitespace-nowrap ${
+                      active
+                        ? 'neon-btn border-transparent'
+                        : 'bg-[#FBF9F6] dark:bg-[#0D0E1A] text-slate-700 dark:text-slate-300 border-[#E4E1D8] dark:border-slate-800'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
+              Only Miyabi&apos;s voice is active—synthesized cleanly in Web Audio using modulated sine sweeps with zero audio files.
+            </p>
+          </div>
+        </div>
+
+        {/* Custom AI Proxy URL (Secure Server Endpoint Alternative) */}
+        <div className="pt-3 border-t border-[#E4E1D8] dark:border-slate-800 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor="ai-proxy-url"
+              className="text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
+            >
+              <Globe className="h-3.5 w-3.5 text-blue-700 dark:text-sky-300" />
+              Custom AI Proxy Endpoint URL (Optional)
+            </label>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              Defaults to <code className="font-mono">/api/summary</code> · Keys remain server-side
+            </span>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              id="ai-proxy-url"
+              type="url"
+              value={aiProxyUrl}
+              onChange={(e) => {
+                setAiProxyUrl(e.target.value);
+                if (proxyNotice) setProxyNotice(null);
+              }}
+              placeholder="https://your-worker.example.com/api/summary"
+              className="flex-1 min-h-[42px] rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0D0E1A] px-3 text-xs sm:text-sm font-mono text-slate-900 dark:text-slate-100"
+            />
+            <button
+              type="button"
+              onClick={() => void handleSaveProxyUrl()}
+              className="min-h-[42px] rounded-xl neon-btn px-4 py-2 text-xs font-bold whitespace-nowrap"
+            >
+              Apply Endpoint
+            </button>
+          </div>
+          {proxyNotice && (
+            <p
+              className={`text-[11px] font-medium ${
+                proxyNotice.type === 'success'
+                  ? 'text-emerald-600 dark:text-emerald-300'
+                  : 'text-rose-600 dark:text-rose-300'
+              }`}
+            >
+              {proxyNotice.text}
+            </p>
+          )}
         </div>
       </section>
 

@@ -41,17 +41,34 @@ export function AISummary({ snapshot, settings }: AISummaryProps) {
     ].join('\n');
   }, [snapshot, settings]);
 
+  const localCoachFallback = useMemo(() => {
+    const lines = [
+      `Weekly Snapshot for ${settings.userName}:`,
+      ...localReport.observations,
+      `Priority Next Step: ${localReport.suggestion}`,
+    ];
+    return lines.join('\n\n');
+  }, [settings.userName, localReport]);
+
   const handleGenerate = async (forceRefresh = false) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await askAI(serializedPayload, { forceRefresh });
+      const res = await askAI(serializedPayload, {
+        forceRefresh,
+        localFallback: localCoachFallback,
+        mode: settings.aiMode ?? 'auto',
+        tone: settings.aiTone ?? 'balanced',
+        proxyUrl: settings.aiProxyUrl,
+      });
       setAiResult(res);
       setUsage(getTodayAIUsage());
       triggerMood(
         'excited',
         res.cached
           ? 'Loaded cached AI insight using 0 extra credits.'
+          : res.model.includes('On-Device')
+          ? 'Generated on-device smart coaching!'
           : 'Fresh Flash-Lite coaching ready!'
       );
     } catch (err) {
@@ -76,7 +93,7 @@ export function AISummary({ snapshot, settings }: AISummaryProps) {
               Offline Smart Insights
             </h3>
             <p className="text-[11px] text-emerald-600 dark:text-emerald-300">
-              Instant local analysis · 0 API credits
+              Instant local analysis · {settings.aiTone ?? 'balanced'} tone
             </p>
           </div>
         </div>
@@ -100,7 +117,7 @@ export function AISummary({ snapshot, settings }: AISummaryProps) {
         </div>
       </section>
 
-      {/* Cached Gemini Flash-Lite Coach */}
+      {/* Cached AI Coach */}
       <section className="anime-card p-5 flex flex-col justify-between gap-4">
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -113,7 +130,15 @@ export function AISummary({ snapshot, settings }: AISummaryProps) {
                 <p className="text-[11px] text-pink-600 dark:text-pink-300">
                   {aiResult
                     ? `${aiResult.model} · ${aiResult.cached ? 'Cached' : 'Fresh'}`
-                    : 'Cached Gemini 3.1 Flash-Lite'}
+                    : settings.aiMode === 'on-device'
+                    ? 'On-Device Smart Coach (Settings)'
+                    : settings.aiMode === 'server'
+                    ? settings.aiProxyUrl?.trim()
+                      ? 'Custom AI Proxy · Gemini'
+                      : 'Server Proxy · Gemini 3.1 Flash-Lite'
+                    : settings.aiProxyUrl?.trim()
+                    ? 'Auto · Custom Proxy + Offline Coach'
+                    : 'Auto · Gemini Server + Offline Coach'}
                 </p>
               </div>
             </div>

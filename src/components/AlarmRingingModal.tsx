@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { AlarmClock, BellOff, Clock, Sun } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AlarmClock, BellOff, Clock, Sun, Volume2 } from 'lucide-react';
 import { useCompanion } from '../context/CompanionContext';
 import type { Alarm } from '../lib/db';
 import { startAlarmToneLoop } from '../lib/sfx';
@@ -17,13 +18,18 @@ export function AlarmRingingModal({
   onDismiss,
 }: AlarmRingingModalProps) {
   const { triggerEnergyBoost } = useCompanion();
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const stopLoopRef = useRef<(() => void) | null>(null);
   const [clock, setClock] = useState(() =>
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   );
 
   useEffect(() => {
     if (!alarm) return;
-    const stopLoop = startAlarmToneLoop(alarm.tone);
+    setAudioBlocked(false);
+    stopLoopRef.current = startAlarmToneLoop(alarm.tone, (blocked) => {
+      setAudioBlocked(blocked);
+    });
     const id = window.setInterval(() => {
       setClock(
         new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -31,12 +37,20 @@ export function AlarmRingingModal({
     }, 1000);
 
     return () => {
-      stopLoop();
+      stopLoopRef.current?.();
+      stopLoopRef.current = null;
       window.clearInterval(id);
     };
   }, [alarm]);
 
-  if (!alarm) return null;
+  if (!alarm || typeof document === 'undefined') return null;
+
+  const handleTapToUnmute = () => {
+    stopLoopRef.current?.();
+    stopLoopRef.current = startAlarmToneLoop(alarm.tone, (blocked) => {
+      setAudioBlocked(blocked);
+    });
+  };
 
   const handleDismiss = async () => {
     await triggerEnergyBoost({
@@ -46,16 +60,18 @@ export function AlarmRingingModal({
     onDismiss(alarm);
   };
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/75 backdrop-blur-md p-4"
+      className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-4"
       role="dialog"
       aria-modal="true"
       aria-label={`Alarm ringing: ${alarm.title}`}
     >
-      <div className="w-full max-w-md anime-card neon-frame p-6 sm:p-8 text-center space-y-6">
+      <div className="animate-modal-pop w-full max-w-md anime-card neon-frame p-6 sm:p-8 text-center space-y-5">
         <div className="flex justify-center">
-          <CompanionAvatar size={96} mood="excited" animated />
+          <div className="rounded-full p-2 animate-alarm-pulse">
+            <CompanionAvatar size={92} mood="excited" animated />
+          </div>
         </div>
 
         <div className="space-y-1">
@@ -74,6 +90,17 @@ export function AlarmRingingModal({
             {alarm.title}
           </h2>
         </div>
+
+        {audioBlocked && (
+          <button
+            type="button"
+            onClick={handleTapToUnmute}
+            className="w-full min-h-[42px] rounded-xl border border-rose-300 bg-rose-50 dark:bg-rose-500/15 dark:border-rose-400/40 px-4 py-2 text-xs font-bold text-rose-700 dark:text-rose-200 inline-flex items-center justify-center gap-2"
+          >
+            <Volume2 className="h-4 w-4" />
+            Browser muted alarm — Tap to play ringtone
+          </button>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <button
@@ -95,6 +122,7 @@ export function AlarmRingingModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

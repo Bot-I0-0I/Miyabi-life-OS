@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { Bell, X } from 'lucide-react';
 import { AlarmRingingModal } from './components/AlarmRingingModal';
 import { FloatingCharacter } from './components/FloatingCharacter';
@@ -18,6 +19,7 @@ import {
 } from './context/CompanionContext';
 import { db, getLocalDateStr, type Alarm } from './lib/db';
 import { lockScreenWidget } from './lib/lockScreenWidget';
+import { syncTodayWinterArcProgress } from './lib/metrics';
 import {
   sendAppNotification,
   subscribeInAppToasts,
@@ -47,8 +49,22 @@ function LifeOSWorkspace() {
   const [tab, setTab] = useState<TabKey>(getInitialTab);
   const [toasts, setToasts] = useState<InAppToast[]>([]);
   const [ringingAlarm, setRingingAlarm] = useState<Alarm | null>(null);
-  const snoozeTimeoutRef = useRef<number | null>(null);
+  const snoozeTargetRef = useRef<{ alarm: Alarm; ringAtMs: number } | null>(null);
   const { settings, triggerMood, triggerEnergyBoost } = useCompanion();
+
+  const today = getLocalDateStr();
+  const enabledAlarms = useLiveQuery(
+    () => db.alarms.filter((a) => a.enabled).toArray(),
+    []
+  );
+  const todayWaterLogs = useLiveQuery(
+    () => db.hydrationLogs.where('date').equals(today).toArray(),
+    [today]
+  );
+  const todayStudyRows = useLiveQuery(
+    () => db.studySessions.where('date').equals(today).toArray(),
+    [today]
+  );
 
   useEffect(() => {
     setSoundEnabled(settings.soundEnabled);
@@ -61,13 +77,14 @@ function LifeOSWorkspace() {
         triggerEnergyBoost({ activeTab: tab });
       },
       onQuickWater: async () => {
-        const today = getLocalDateStr();
+        const d = getLocalDateStr();
         await db.hydrationLogs.add({
-          date: today,
+          date: d,
           amountMl: 250,
           createdAt: Date.now(),
         });
         playWaterDrop();
+        await syncTodayWinterArcProgress(d);
         triggerMood('excited', 'Logged +250ml from lock-screen widget!');
       },
       onToggle: () => {
@@ -76,28 +93,57 @@ function LifeOSWorkspace() {
     });
   }, [tab, triggerEnergyBoost, triggerMood]);
 
-  // Keep lock-screen widget metadata synced when enabled
+  // Keep lock-screen widget metadata synced & auto-rearm on first gesture after reload
   useEffect(() => {
     if (!settings.lockScreenWidgetEnabled) return;
     const compName = COMPANION_INFO[settings.companion]?.name ?? 'Miyabi';
-    db.alarms
-      .filter((a) => a.enabled)
-      .toArray()
-      .then((enabledAlarms) => {
-        const nextAlarm = enabledAlarms.sort((a, b) =>
-          a.time.localeCompare(b.time)
-        )[0];
-        lockScreenWidget.updateMetadata({
-          title: nextAlarm
-            ? `Next Alarm ${nextAlarm.time} · ${nextAlarm.title}`
-            : `${compName} Focus Guard`,
-          subtitle: 'Life OS Lock-Screen Controls',
-          statusLine: 'Next = Energy Boost · Prev = +250ml Water',
-          isPlaying: true,
-        });
-      })
-      .catch(() => {});
-  }, [settings.lockScreenWidgetEnabled, settings.companion]);
+    const nextAlarm = [...(enabledAlarms ?? [])].sort((a, b) =>
+      a.time.localeCompare(b.time)
+    )[0];
+    const waterMl =
+      todayWaterLogs?.reduce((sum, item) => sum + item.amountMl, 0) ?? 0;
+    const studyMin = Math.round(
+      (todayStudyRows?.reduce((sum, item) => sum + item.actualDuration, 0) ?? 0) /
+        60
+    );
+
+    const payload = {
+      title: nextAlarm
+        ? `Next Alarm ${nextAlarm.time} · ${nextAlarm.title}`
+        : `${compName} Focus Guard`,
+      subtitle: `${studyMin}m study · ${waterMl}/${settings.waterTargetMl}ml water`,
+      statusLine: 'Next = Energy Boost · Prev = +250ml Water',
+      isPlaying: true,
+    };
+
+    if (lockScreenWidget.isSessionActive()) {
+      lockScreenWidget.updateMetadata(payload);
+      return;
+    }
+
+    // Attempt immediate arm, and also attach a one-time user gesture re-arm
+    lockScreenWidget.enable(payload).catch(() => {});
+    const onGesture = () => {
+      if (!lockScreenWidget.isSessionActive()) {
+        lockScreenWidget.rearmIfNeeded(payload).catch(() => {});
+      }
+      window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('keydown', onGesture);
+    };
+    window.addEventListener('pointerdown', onGesture, { passive: true });
+    window.addEventListener('keydown', onGesture, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('keydown', onGesture);
+    };
+  }, [
+    settings.lockScreenWidgetEnabled,
+    settings.companion,
+    settings.waterTargetMl,
+    enabledAlarms,
+    todayWaterLogs,
+    todayStudyRows,
+  ]);
 
   useEffect(() => {
     return subscribeInAppToasts((toast) => {
@@ -108,16 +154,29 @@ function LifeOSWorkspace() {
     });
   }, []);
 
-  // Reminders & Wake-Up Alarm Scheduler
+  // Resilient Reminders, Snooze & Wake-Up Alarm Scheduler (checks exact minute + 2-min catchup)
   useEffect(() => {
     const checkSchedules = async () => {
       const now = new Date();
+      const nowMs = now.getTime();
+      const currentToday = getLocalDateStr(now);
       const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(
         now.getMinutes()
       ).padStart(2, '0')}`;
-      const today = getLocalDateStr(now);
       const dayOfWeek = now.getDay();
-      const minuteStamp = `${today} ${hhmm}`;
+      const minuteStamp = `${currentToday} ${hhmm}`;
+
+      // 0. Timestamp-based Snooze (survives browser sleep/throttling)
+      if (snoozeTargetRef.current && nowMs >= snoozeTargetRef.current.ringAtMs) {
+        const snoozed = snoozeTargetRef.current.alarm;
+        snoozeTargetRef.current = null;
+        setRingingAlarm(snoozed);
+        await sendAppNotification(
+          'Snoozed Alarm',
+          `${snoozed.time} · ${snoozed.title}`
+        );
+        return;
+      }
 
       // 1. Scheduled reminders
       const dueReminders = await db.reminders
@@ -125,74 +184,85 @@ function LifeOSWorkspace() {
           (r) =>
             r.enabled &&
             r.time === hhmm &&
-            r.lastTriggeredDate !== today
+            r.lastTriggeredDate !== currentToday
         )
         .toArray();
 
       for (const rem of dueReminders) {
         if (rem.id) {
-          await db.reminders.update(rem.id, { lastTriggeredDate: today });
+          await db.reminders.update(rem.id, { lastTriggeredDate: currentToday });
         }
         await sendAppNotification('Life OS Reminder', rem.title);
         triggerMood('cheer', `Reminder: ${rem.title}`);
       }
 
-      // 2. Wake-up & daily alarms
-      const dueAlarms = await db.alarms
-        .filter(
-          (a) =>
-            a.enabled &&
-            a.time === hhmm &&
-            a.lastTriggeredMinute !== minuteStamp &&
-            (a.repeatDays.length === 0 || a.repeatDays.includes(dayOfWeek))
-        )
-        .toArray();
-
-      if (dueAlarms.length > 0) {
-        const firstAlarm = dueAlarms[0];
-        if (firstAlarm.id) {
-          await db.alarms.update(firstAlarm.id, {
-            lastTriggeredMinute: minuteStamp,
-          });
+      // 2. Wake-up & daily alarms (exact minute OR <= 2-minute throttled catchup)
+      const allAlarms = await db.alarms.filter((a) => a.enabled).toArray();
+      for (const alarm of allAlarms) {
+        if (
+          alarm.repeatDays.length > 0 &&
+          !alarm.repeatDays.includes(dayOfWeek)
+        ) {
+          continue;
         }
-        setRingingAlarm(firstAlarm);
-        await sendAppNotification(
-          firstAlarm.isWakeUp ? 'Wake-Up Alarm' : 'Life OS Alarm',
-          `${firstAlarm.time} · ${firstAlarm.title}`
-        );
+        const [ah, am] = alarm.time.split(':').map(Number);
+        if (Number.isNaN(ah) || Number.isNaN(am)) continue;
+
+        const scheduled = new Date(now);
+        scheduled.setHours(ah, am, 0, 0);
+        const diffMs = nowMs - scheduled.getTime();
+        const isDueNowOrCatchup = diffMs >= 0 && diffMs < 120_000;
+        const createdBeforeSchedule = (alarm.createdAt || 0) <= scheduled.getTime() + 60_000;
+        const scheduledMinuteStamp = `${currentToday} ${alarm.time}`;
+
+        if (
+          isDueNowOrCatchup &&
+          createdBeforeSchedule &&
+          alarm.lastTriggeredMinute !== scheduledMinuteStamp &&
+          alarm.lastTriggeredMinute !== minuteStamp
+        ) {
+          if (alarm.id) {
+            await db.alarms.update(alarm.id, {
+              lastTriggeredMinute: scheduledMinuteStamp,
+            });
+          }
+          setRingingAlarm(alarm);
+          await sendAppNotification(
+            alarm.isWakeUp ? 'Wake-Up Alarm' : 'Life OS Alarm',
+            `${alarm.time} · ${alarm.title}`
+          );
+          break;
+        }
       }
     };
 
     checkSchedules().catch(() => {});
     const id = window.setInterval(() => {
       checkSchedules().catch(() => {});
-    }, 5_000);
+    }, 2_000);
+    const onResume = () => checkSchedules().catch(() => {});
+    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('focus', onResume);
 
-    return () => clearInterval(id);
-  }, [triggerMood]);
-
-  useEffect(() => {
     return () => {
-      if (snoozeTimeoutRef.current) {
-        window.clearTimeout(snoozeTimeoutRef.current);
-      }
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('focus', onResume);
     };
-  }, []);
+  }, [triggerMood]);
 
   const handleSnoozeAlarm = useCallback(
     (alarm: Alarm) => {
       setRingingAlarm(null);
       const delayMs = Math.max(1, alarm.snoozeMinutes || 5) * 60 * 1000;
-      if (snoozeTimeoutRef.current) {
-        window.clearTimeout(snoozeTimeoutRef.current);
-      }
+      snoozeTargetRef.current = {
+        alarm,
+        ringAtMs: Date.now() + delayMs,
+      };
       triggerMood(
         'sleepy',
         `Snoozed "${alarm.title}" for ${alarm.snoozeMinutes || 5} min.`
       );
-      snoozeTimeoutRef.current = window.setTimeout(() => {
-        setRingingAlarm(alarm);
-      }, delayMs);
     },
     [triggerMood]
   );

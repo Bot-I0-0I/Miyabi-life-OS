@@ -20,6 +20,7 @@ import {
   type StickerKey,
   type Task,
 } from '../lib/db';
+import { syncTodayWinterArcProgress } from '../lib/metrics';
 import { playSuccessChime } from '../lib/sfx';
 import { AnimeSticker, STICKER_LABELS } from './AnimeSticker';
 import { CompanionAvatar } from './CompanionMascot';
@@ -52,7 +53,7 @@ const STICKER_CHOICES: StickerKey[] = [
 export function TasksAndHabits() {
   const today = getLocalDateStr();
   const last7 = useMemo(() => getLastNDates(7), []);
-  const { settings, triggerMood } = useCompanion();
+  const { settings, triggerMood, triggerPose } = useCompanion();
 
   const [taskTitle, setTaskTitle] = useState('');
   const [taskCat, setTaskCat] = useState<Task['category']>('craft');
@@ -103,7 +104,22 @@ export function TasksAndHabits() {
     });
     if (nextDone) {
       playSuccessChime();
-      triggerMood('cheer', `Completed "${task.title}"!`);
+      const lower = task.title.toLowerCase();
+      if (task.category === 'body' || /stretch|workout|walk|mobility|yoga/.test(lower)) {
+        triggerPose('stretch', `Completed "${task.title}"!`, 4600, {
+          silent: true,
+        });
+      } else if (
+        task.category === 'mind' ||
+        /read|study|book|note|flashcard/.test(lower)
+      ) {
+        triggerPose('reading', `Completed "${task.title}"!`, 4600, {
+          silent: true,
+        });
+      } else {
+        triggerMood('cheer', `Completed "${task.title}"!`);
+      }
+      await syncTodayWinterArcProgress(today);
     }
   };
 
@@ -139,7 +155,23 @@ export function TasksAndHabits() {
         completedAt: Date.now(),
       });
       playSuccessChime();
-      triggerMood('celebrate', `Checked off "${habit.title}" today.`);
+      const lower = habit.title.toLowerCase();
+      if (/stretch|unwind|mobility|yoga|walk|workout/.test(lower)) {
+        triggerPose('stretch', `Stretched & checked off "${habit.title}"!`, 4800, {
+          silent: true,
+        });
+      } else if (/read|study|book|note|review/.test(lower)) {
+        triggerPose('reading', `Reading win! Checked off "${habit.title}".`, 4800, {
+          silent: true,
+        });
+      } else if (/water|tea|hydrate|drink|matcha/.test(lower)) {
+        triggerPose('tea', `Refreshed! Checked off "${habit.title}".`, 4800, {
+          silent: true,
+        });
+      } else {
+        triggerMood('celebrate', `Checked off "${habit.title}" today.`);
+      }
+      await syncTodayWinterArcProgress(today);
     }
   };
 
@@ -316,7 +348,7 @@ export function TasksAndHabits() {
 
         <section className="lg:col-span-7 space-y-4">
           {nextTask && (
-            <div className="anime-card neon-frame p-4 flex items-center gap-4">
+            <div className="anime-card anime-card-tint-mint neon-frame p-4 flex items-center gap-3.5 sm:gap-4">
               <CompanionAvatar
                 size={54}
                 animated={
@@ -382,7 +414,7 @@ export function TasksAndHabits() {
                 </button>
               </div>
 
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
                 {CATEGORIES.map((c) => {
                   const Icon = c.icon;
                   const active = taskCat === c.key;
@@ -391,7 +423,7 @@ export function TasksAndHabits() {
                       key={c.key}
                       type="button"
                       onClick={() => setTaskCat(c.key)}
-                      className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors ${
+                      className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
                         active
                           ? 'bg-cyan-50 dark:bg-pink-300/15 border-cyan-400 dark:border-pink-300/45 text-cyan-800 dark:text-pink-100'
                           : 'bg-slate-50 dark:bg-[#0D0E1A] border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'

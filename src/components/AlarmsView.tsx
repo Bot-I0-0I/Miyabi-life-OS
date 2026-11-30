@@ -7,12 +7,13 @@ import {
   Monitor,
   Plus,
   Sun,
+  Timer,
   Trash2,
   Volume2,
 } from 'lucide-react';
 import { useCompanion } from '../context/CompanionContext';
 import { db, type Alarm, type AlarmTone } from '../lib/db';
-import { lockScreenWidget } from '../lib/lockScreenWidget';
+import { lockScreenWidget, type LockScreenStatus } from '../lib/lockScreenWidget';
 import {
   getNotificationPermission,
   requestNotificationPermission,
@@ -28,6 +29,34 @@ const TONE_OPTIONS: { key: AlarmTone; label: string }[] = [
   { key: 'lofi', label: 'Lo-Fi Wake' },
 ];
 
+function getNextRingCountdown(alarm: Alarm, now: Date): string {
+  if (!alarm.enabled) return 'Paused';
+  const [hh, mm] = alarm.time.split(':').map(Number);
+  if (Number.isNaN(hh) || Number.isNaN(mm)) return '';
+
+  for (let offset = 0; offset <= 7; offset++) {
+    const candidate = new Date(now);
+    candidate.setDate(now.getDate() + offset);
+    candidate.setHours(hh, mm, 0, 0);
+    if (candidate.getTime() <= now.getTime()) continue;
+    const dow = candidate.getDay();
+    if (alarm.repeatDays.length === 0 || alarm.repeatDays.includes(dow)) {
+      const diffMins = Math.max(
+        1,
+        Math.round((candidate.getTime() - now.getTime()) / 60000)
+      );
+      const hrs = Math.floor(diffMins / 60);
+      const mins = diffMins % 60;
+      if (hrs >= 24) {
+        const days = Math.floor(hrs / 24);
+        return `Rings in ${days}d ${hrs % 24}h`;
+      }
+      return hrs > 0 ? `Rings in ${hrs}h ${mins}m` : `Rings in ${mins}m`;
+    }
+  }
+  return '';
+}
+
 interface AlarmsViewProps {
   onTestAlarm: (alarm: Alarm) => void;
 }
@@ -42,16 +71,47 @@ export function AlarmsView({ onTestAlarm }: AlarmsViewProps) {
   const [tone, setTone] = useState<AlarmTone>('sunrise');
   const [snoozeMinutes, setSnoozeMinutes] = useState(5);
   const [isWakeUp, setIsWakeUp] = useState(true);
-  const [repeatDays, setRepeatDays] = useState<number[]>([1, 2, 3, 4, 5]);
+  // Default to empty [] = Every day so alarms fire on any day including weekends
+  const [repeatDays, setRepeatDays] = useState<number[]>([]);
   const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [lockStatus, setLockStatus] = useState<LockScreenStatus>(() =>
+    lockScreenWidget.getStatus()
+  );
+  const [quickTestSeconds, setQuickTestSeconds] = useState<number | null>(null);
   const [permStatus, setPermStatus] = useState<NotificationPermission | 'unsupported'>(
     () => getNotificationPermission()
   );
 
   useEffect(() => {
     const id = window.setInterval(() => setNowClock(new Date()), 1000);
-    return () => clearInterval(id);
+    const unsub = lockScreenWidget.subscribeStatus(setLockStatus);
+    return () => {
+      clearInterval(id);
+      unsub();
+    };
   }, []);
+
+  useEffect(() => {
+    if (quickTestSeconds === null) return;
+    if (quickTestSeconds <= 0) {
+      setQuickTestSeconds(null);
+      onTestAlarm({
+        title: title.trim() || '10s Alarm Verification',
+        time: new Date().toTimeString().slice(0, 5),
+        repeatDays: [],
+        enabled: true,
+        tone,
+        snoozeMinutes,
+        isWakeUp,
+        createdAt: Date.now(),
+      });
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setQuickTestSeconds((s) => (s !== null ? s - 1 : null));
+    }, 1000);
+    return () => window.clearTimeout(id);
+  }, [quickTestSeconds, onTestAlarm, title, tone, snoozeMinutes, isWakeUp]);
 
   const nextEnabledAlarm = alarms?.find((a) => a.enabled);
 
@@ -98,15 +158,20 @@ export function AlarmsView({ onTestAlarm }: AlarmsViewProps) {
   const toggleLockScreenWidget = async () => {
     const next = !settings.lockScreenWidgetEnabled;
     if (next) {
-      await lockScreenWidget.enable({
+      const ok = await lockScreenWidget.enable({
         title: nextEnabledAlarm
           ? `Next Alarm ${nextEnabledAlarm.time} · ${nextEnabledAlarm.title}`
           : 'Life OS Focus Companion Active',
-        subtitle: 'Tap Next for Energy Boost · Prev for +250ml Water',
+        subtitle: 'Next = Energy Boost · Prev = +250ml Water',
         statusLine: `${settings.dailyStudyGoalMinutes}m Study Goal`,
         isPlaying: true,
       });
-      triggerMood('cheer', 'Lock-screen media widget enabled!');
+      triggerMood(
+        'cheer',
+        ok
+          ? 'Lock-screen media widget armed! Check your notification shade / lock screen.'
+          : 'Lock-screen widget queued — tap anywhere if media controls need gesture permission.'
+      );
     } else {
       lockScreenWidget.disable();
       triggerMood('idle', 'Lock-screen media widget paused.');
@@ -138,11 +203,17 @@ export function AlarmsView({ onTestAlarm }: AlarmsViewProps) {
     second: '2-digit',
   });
 
+  const lockLabel = !settings.lockScreenWidgetEnabled
+    ? 'OFF'
+    : lockStatus === 'active'
+    ? 'LIVE'
+    : 'RE-ARM';
+
   return (
     <div className="space-y-5">
       {/* Live Clock + Lock Screen Widget Access */}
-      <section className="anime-card neon-frame p-5 sm:p-6">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+      <section className="anime-card anime-card-tint-cobalt neon-frame p-4 sm:p-6">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-blue-300">
               <AlarmClock className="h-4 w-4" />
@@ -151,55 +222,60 @@ export function AlarmsView({ onTestAlarm }: AlarmsViewProps) {
             <div className="tabular-nums font-mono text-3xl sm:text-4xl font-bold text-slate-900 dark:text-slate-50 tracking-tight">
               {timeFormatted}
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-600 dark:text-slate-300">
               {nextEnabledAlarm
-                ? `Next active alarm: ${nextEnabledAlarm.time} (${nextEnabledAlarm.title})`
+                ? `Next: ${nextEnabledAlarm.time} (${nextEnabledAlarm.title}) · ${getNextRingCountdown(
+                    nextEnabledAlarm,
+                    nowClock
+                  )}`
                 : 'No active alarms — toggle or add a wake-up alarm below.'}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={toggleLockScreenWidget}
-              className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold border transition-all whitespace-nowrap ${
+              className={`min-h-[42px] inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold border transition-all whitespace-nowrap ${
                 settings.lockScreenWidgetEnabled
                   ? 'neon-btn border-transparent'
-                  : 'border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0C1020] text-slate-800 dark:text-slate-100 hover:border-blue-500'
+                  : 'border-[#E4E1D8] dark:border-slate-700 bg-white dark:bg-[#0C1020] text-slate-800 dark:text-slate-100 hover:border-blue-500'
               }`}
             >
               <Lock className="h-3.5 w-3.5" />
-              Lock-Screen Widget: {settings.lockScreenWidgetEnabled ? 'ON' : 'OFF'}
+              Lock Widget: {lockLabel}
             </button>
 
             <button
               type="button"
               onClick={toggleWakeLock}
-              className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold border transition-colors whitespace-nowrap ${
+              className={`min-h-[42px] inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold border transition-colors whitespace-nowrap ${
                 wakeLockActive
                   ? 'bg-emerald-600 text-white border-emerald-600'
-                  : 'border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0C1020] text-slate-700 dark:text-slate-200 hover:border-blue-500'
+                  : 'border-[#E4E1D8] dark:border-slate-700 bg-white dark:bg-[#0C1020] text-slate-700 dark:text-slate-200 hover:border-blue-500'
               }`}
             >
               <Monitor className="h-3.5 w-3.5" />
-              Bedside Screen Lock: {wakeLockActive ? 'ON' : 'OFF'}
+              Screen Stay-On: {wakeLockActive ? 'ON' : 'OFF'}
             </button>
 
             {permStatus !== 'granted' && permStatus !== 'unsupported' && (
               <button
                 type="button"
                 onClick={handleAllowNotifications}
-                className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-rose-300 dark:border-rose-400/40 bg-rose-50 dark:bg-rose-500/10 px-3.5 py-2 text-xs font-bold text-rose-700 dark:text-rose-200 whitespace-nowrap"
+                className="min-h-[42px] inline-flex items-center gap-2 rounded-xl border border-rose-300 dark:border-rose-400/40 bg-rose-50 dark:bg-rose-500/10 px-3.5 py-2 text-xs font-bold text-rose-700 dark:text-rose-200 whitespace-nowrap"
               >
                 <BellRing className="h-3.5 w-3.5" />
-                Allow System Alerts
+                Allow Alerts
               </button>
             )}
           </div>
         </div>
 
-        <p className="mt-4 pt-3 border-t border-[#E4E1D8] dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
-          Lock-Screen Widget uses your device Media Session controls (Play/Pause, Next for Energy Boost, Prev for +250ml Water) and stays synced while the app or installed PWA is running.
+        <p className="mt-3.5 pt-3 border-t border-[#E4E1D8]/80 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+          {settings.lockScreenWidgetEnabled && lockStatus === 'needs-gesture'
+            ? 'Lock Widget waiting for a tap — tap Lock Widget or anywhere once to display media controls in your OS notification tray.'
+            : 'Lock-Screen Widget displays Media Session controls in your notification shade & lock screen (Next = Energy Boost, Prev = +250ml Water).'}
         </p>
       </section>
 
@@ -209,9 +285,23 @@ export function AlarmsView({ onTestAlarm }: AlarmsViewProps) {
           onSubmit={handleAddAlarm}
           className="lg:col-span-5 anime-card p-5 space-y-4"
         >
-          <h3 className="text-base font-bold text-slate-900 dark:text-slate-50">
-            Add Alarm
-          </h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-base font-bold text-slate-900 dark:text-slate-50">
+              Add Alarm
+            </h3>
+            <button
+              type="button"
+              onClick={() =>
+                setQuickTestSeconds((prev) => (prev === null ? 10 : null))
+              }
+              className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0C1020] px-2.5 py-1 text-[11px] font-semibold text-blue-700 dark:text-sky-300 hover:border-blue-600 whitespace-nowrap"
+            >
+              <Timer className="h-3 w-3" />
+              {quickTestSeconds !== null
+                ? `Cancel (${quickTestSeconds}s)`
+                : 'Test in 10s'}
+            </button>
+          </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -255,11 +345,46 @@ export function AlarmsView({ onTestAlarm }: AlarmsViewProps) {
             />
           </div>
 
-          <div>
-            <div className="flex items-center justify-between mb-1">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
               <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                Repeat Days (none = every day)
+                Repeat ({repeatDays.length === 0 ? 'Every day' : `${repeatDays.length}d/wk`})
               </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setRepeatDays([])}
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                    repeatDays.length === 0
+                      ? 'bg-blue-700 text-white border-blue-700'
+                      : 'border-[#E4E1D8] dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  Every Day
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRepeatDays([1, 2, 3, 4, 5])}
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                    repeatDays.length === 5 && !repeatDays.includes(0) && !repeatDays.includes(6)
+                      ? 'bg-blue-700 text-white border-blue-700'
+                      : 'border-[#E4E1D8] dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  Weekdays
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRepeatDays([0, 6])}
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                    repeatDays.length === 2 && repeatDays.includes(0) && repeatDays.includes(6)
+                      ? 'bg-blue-700 text-white border-blue-700'
+                      : 'border-[#E4E1D8] dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  Weekends
+                </button>
+              </div>
             </div>
             <div className="grid grid-cols-7 gap-1.5">
               {DAY_LABELS.map((lbl, idx) => {
@@ -302,7 +427,7 @@ export function AlarmsView({ onTestAlarm }: AlarmsViewProps) {
             <button
               type="button"
               onClick={previewTone}
-              className="min-h-[42px] px-3 rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0C1020] text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 hover:border-blue-500"
+              className="min-h-[42px] px-3 rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0C1020] text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 hover:border-blue-500 whitespace-nowrap"
             >
               <Volume2 className="h-3.5 w-3.5 text-blue-600 dark:text-blue-300" />
               Test Tone
@@ -317,7 +442,7 @@ export function AlarmsView({ onTestAlarm }: AlarmsViewProps) {
               className="rounded accent-blue-700"
             />
             <Sun className="h-3.5 w-3.5 text-amber-500" />
-            Mark as Wake-Up Alarm (shows morning boost modal)
+            Mark as Wake-Up Alarm
           </label>
 
           <button
@@ -336,7 +461,7 @@ export function AlarmsView({ onTestAlarm }: AlarmsViewProps) {
               Your Alarms ({alarms?.length ?? 0})
             </h3>
             <span className="text-xs text-slate-500 dark:text-slate-400">
-              Web Audio + Modal Ring
+              Web Audio + Ring Modal
             </span>
           </div>
 
@@ -351,6 +476,8 @@ export function AlarmsView({ onTestAlarm }: AlarmsViewProps) {
                   alarm.repeatDays.length === 0 || alarm.repeatDays.length === 7
                     ? 'Every day'
                     : alarm.repeatDays.map((d) => DAY_LABELS[d]).join(' · ');
+                const countdown = getNextRingCountdown(alarm, nowClock);
+
                 return (
                   <div
                     key={alarm.id}
@@ -369,9 +496,11 @@ export function AlarmsView({ onTestAlarm }: AlarmsViewProps) {
                           {alarm.title}
                         </span>
                       </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 capitalize">
-                        {daysStr} · {alarm.tone} tone · {alarm.snoozeMinutes}m snooze
-                        {alarm.isWakeUp ? ' · Wake-Up' : ''}
+                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        {daysStr} · <span className="capitalize">{alarm.tone}</span> ·{' '}
+                        <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                          {countdown}
+                        </span>
                       </div>
                     </div>
 
@@ -379,14 +508,14 @@ export function AlarmsView({ onTestAlarm }: AlarmsViewProps) {
                       <button
                         type="button"
                         onClick={() => onTestAlarm(alarm)}
-                        className="min-h-[36px] px-3 rounded-lg border border-[#E4E1D8] dark:border-slate-700 bg-white dark:bg-[#14192D] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-rose-400 whitespace-nowrap"
+                        className="min-h-[38px] px-3 rounded-lg border border-[#E4E1D8] dark:border-slate-700 bg-white dark:bg-[#14192D] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-rose-400 whitespace-nowrap"
                       >
                         Ring Now
                       </button>
                       <button
                         type="button"
                         onClick={() => toggleAlarm(alarm)}
-                        className={`min-h-[36px] px-3.5 rounded-lg text-xs font-bold border transition-colors ${
+                        className={`min-h-[38px] px-3.5 rounded-lg text-xs font-bold border transition-colors ${
                           alarm.enabled
                             ? 'bg-emerald-600 border-emerald-600 text-white'
                             : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400'

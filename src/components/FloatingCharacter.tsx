@@ -3,30 +3,43 @@ import {
   AlarmClock,
   BookOpen,
   Droplets,
+  Lightbulb,
   RefreshCw,
   RotateCcw,
   Sparkles,
+  Volume2,
   X,
   Zap,
 } from 'lucide-react';
 import {
   COMPANION_INFO,
+  MIYABI_POSE_ORDER,
   MOOD_TO_INDEX,
+  resolveMiyabiPose,
   useCompanion,
 } from '../context/CompanionContext';
 import { db, getLocalDateStr, type CompanionType } from '../lib/db';
-import { playWaterDrop } from '../lib/sfx';
-import { loadSpriteSheet } from '../lib/spriteLoader';
+import { syncTodayWinterArcProgress } from '../lib/metrics';
 import { assetUrl } from '../lib/paths';
-import { HANA_AVATAR_SRC, SORA_AVATAR_SRC } from './CompanionMascot';
+import { playReactionPopSound, playWaterDrop } from '../lib/sfx';
+import { loadSpriteSheet } from '../lib/spriteLoader';
+import {
+  getIdlePoseClass,
+  getMiyabiPoseClass,
+  HANA_AVATAR_SRC,
+  MIYABI_SRC,
+  MiyabiPoseOverlay,
+  MiyabiSparkleFeedback,
+  ReactionMarkGlyph,
+  SORA_AVATAR_SRC,
+} from './CompanionMascot';
 import type { TabKey } from './NavigationShell';
 
-const MIYABI_SRC = assetUrl('src/assets/images/miyabi_sprites_1795964300076.jpg');
 const NEKO_SRC = assetUrl('src/assets/images/neko_sprites_1795964300736.jpg');
 const FOX_DIRECTIONS_SRC = assetUrl('assets/aistudio/fox-directions_b3e47f96.webp');
 const FOX_REACTIONS_SRC = assetUrl('assets/aistudio/fox-reactions_f7a0e7a0.webp');
 
-const POS_STORAGE_KEY = 'lifeos_character_pos_v3';
+const POS_STORAGE_KEY = 'lifeos_character_pos_v4';
 const COMPANION_ORDER: CompanionType[] = ['miyabi', 'sora', 'hana', 'fox', 'neko'];
 
 interface Pos {
@@ -39,23 +52,28 @@ interface FloatingCharacterProps {
   onNavigate: (tab: TabKey) => void;
 }
 
-const CHAR_SIZE = 78;
+function getCharSize(): number {
+  if (typeof window === 'undefined') return 76;
+  return window.innerWidth < 640 ? 64 : 78;
+}
 
-function getDefaultPos(): Pos {
+function getDefaultPos(size: number): Pos {
   if (typeof window === 'undefined') return { x: 24, y: 68 };
+  const isMobile = window.innerWidth < 640;
   return {
-    x: Math.max(12, window.innerWidth - CHAR_SIZE - 20),
-    y: 68,
+    x: Math.max(12, window.innerWidth - size - 16),
+    y: isMobile ? Math.max(68, window.innerHeight - size - 84) : 72,
   };
 }
 
-function clampPos(pos: Pos): Pos {
+function clampPos(pos: Pos, size: number): Pos {
   if (typeof window === 'undefined') return pos;
-  const maxX = Math.max(8, window.innerWidth - CHAR_SIZE - 8);
-  const maxY = Math.max(60, window.innerHeight - CHAR_SIZE - 76);
+  const isMobile = window.innerWidth < 1024;
+  const maxX = Math.max(8, window.innerWidth - size - 8);
+  const maxY = Math.max(64, window.innerHeight - size - (isMobile ? 78 : 16));
   return {
     x: Math.min(Math.max(8, pos.x), maxX),
-    y: Math.min(Math.max(60, pos.y), maxY),
+    y: Math.min(Math.max(64, pos.y), maxY),
   };
 }
 
@@ -81,12 +99,20 @@ function FloatingCharacterInner({
   onNavigate,
   settings,
   mood,
+  moodLabel,
+  idlePose,
+  activePoseOverride,
+  activeMark,
   message,
+  activeSuggestion,
   bondLevel,
   energyBoostNonce,
   isEnergyBoosting,
   triggerMood,
+  triggerPose,
   triggerEnergyBoost,
+  refreshSuggestion,
+  cycleMoodBadge,
   updateSettings,
 }: FloatingCharacterProps & ReturnType<typeof useCompanion>) {
   const meta = COMPANION_INFO[settings.companion] ?? COMPANION_INFO.miyabi;
@@ -95,23 +121,25 @@ function FloatingCharacterInner({
   const [frames, setFrames] = useState<string[] | null>(null);
   const [foxDirections, setFoxDirections] = useState<string[] | null>(null);
   const [gazeIndex, setGazeIndex] = useState<number>(4);
+  const [charSize, setCharSize] = useState<number>(() => getCharSize());
 
   const [menuOpen, setMenuOpen] = useState(false);
-  const [showBubble, setShowBubble] = useState(false);
+  const [bubbleMode, setBubbleMode] = useState<'off' | 'quote' | 'tip'>('off');
 
   const [pos, setPos] = useState<Pos>(() => {
+    const sz = getCharSize();
     try {
       const raw = localStorage.getItem(POS_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Pos;
         if (typeof parsed.x === 'number' && typeof parsed.y === 'number') {
-          return clampPos(parsed);
+          return clampPos(parsed, sz);
         }
       }
     } catch {
       // ignore
     }
-    return getDefaultPos();
+    return getDefaultPos(sz);
   });
 
   const charRef = useRef<HTMLDivElement | null>(null);
@@ -164,7 +192,11 @@ function FloatingCharacterInner({
   }, [settings.companion, is2DPortrait]);
 
   useEffect(() => {
-    const onResize = () => setPos((prev) => clampPos(prev));
+    const onResize = () => {
+      const nextSize = getCharSize();
+      setCharSize(nextSize);
+      setPos((prev) => clampPos(prev, nextSize));
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
@@ -205,18 +237,39 @@ function FloatingCharacterInner({
     return () => window.removeEventListener('pointermove', handleMove);
   }, [settings.animationsEnabled, settings.animationLevel, settings.companion, mood]);
 
-  const showTimedBubble = useCallback(() => {
-    setShowBubble(true);
+  const scheduleBubbleAutoClose = useCallback((ms = 6500) => {
     if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
     bubbleTimerRef.current = window.setTimeout(() => {
-      setShowBubble(false);
-    }, 4200);
+      setBubbleMode('off');
+    }, ms);
   }, []);
+
+  const showTimedBubble = useCallback(
+    (mode: 'quote' | 'tip' = 'quote', ms = 6200) => {
+      setBubbleMode(mode);
+      scheduleBubbleAutoClose(ms);
+    },
+    [scheduleBubbleAutoClose]
+  );
 
   const handleEnergyBoostTap = useCallback(async () => {
     await triggerEnergyBoost({ activeTab });
-    showTimedBubble();
+    showTimedBubble('quote', 6200);
   }, [triggerEnergyBoost, activeTab, showTimedBubble]);
+
+  const handleOpenTipBubble = useCallback(async () => {
+    playReactionPopSound('idea');
+    await refreshSuggestion(activeTab);
+    showTimedBubble('tip', 8500);
+  }, [refreshSuggestion, activeTab, showTimedBubble]);
+
+  const handleCycleMiyabiPose = useCallback(() => {
+    const current = activePoseOverride ?? 'wave';
+    const idx = MIYABI_POSE_ORDER.indexOf(current);
+    const next = MIYABI_POSE_ORDER[(idx + 1) % MIYABI_POSE_ORDER.length];
+    triggerPose(next);
+    showTimedBubble('quote', 5200);
+  }, [activePoseOverride, triggerPose, showTimedBubble]);
 
   const handleQuickWater = async () => {
     const today = getLocalDateStr();
@@ -226,9 +279,22 @@ function FloatingCharacterInner({
       createdAt: Date.now(),
     });
     playWaterDrop();
-    triggerMood('excited', '+250ml hydration logged!');
-    showTimedBubble();
+    await syncTodayWinterArcProgress(today);
+    triggerPose('tea', '+250ml hydration logged! Sipping tea together.', 4800, { silent: true });
+    showTimedBubble('quote', 4500);
     setMenuOpen(false);
+  };
+
+  const handleSuggestionAction = async () => {
+    if (!activeSuggestion) return;
+    if (activeSuggestion.actionType === 'addWater') {
+      await handleQuickWater();
+      return;
+    }
+    if (activeSuggestion.actionType === 'navigate' && activeSuggestion.targetTab) {
+      onNavigate(activeSuggestion.targetTab);
+      setBubbleMode('off');
+    }
   };
 
   const handleCycleCompanion = async () => {
@@ -236,12 +302,12 @@ function FloatingCharacterInner({
     const next = COMPANION_ORDER[(idx + 1) % COMPANION_ORDER.length];
     await updateSettings({ companion: next });
     await triggerEnergyBoost({ activeTab });
-    showTimedBubble();
+    showTimedBubble('quote', 5000);
     setMenuOpen(false);
   };
 
   const handleResetPos = () => {
-    const def = getDefaultPos();
+    const def = getDefaultPos(charSize);
     setPos(def);
     try {
       localStorage.setItem(POS_STORAGE_KEY, JSON.stringify(def));
@@ -274,10 +340,13 @@ function FloatingCharacterInner({
     }
     if (dragStateRef.current.moved) {
       setPos(
-        clampPos({
-          x: dragStateRef.current.origX + dx,
-          y: dragStateRef.current.origY + dy,
-        })
+        clampPos(
+          {
+            x: dragStateRef.current.origX + dx,
+            y: dragStateRef.current.origY + dy,
+          },
+          charSize
+        )
       );
     }
   };
@@ -297,10 +366,19 @@ function FloatingCharacterInner({
         // ignore
       }
     } else {
-      handleEnergyBoostTap();
+      void handleEnergyBoostTap();
     }
   };
 
+  const smoothEnabled =
+    settings.animationsEnabled && settings.animationLevel !== 'off';
+
+  const miyabiPose = resolveMiyabiPose(
+    mood,
+    idlePose,
+    smoothEnabled && !isEnergyBoosting,
+    activePoseOverride
+  );
   const reactionIdx = MOOD_TO_INDEX[mood] ?? 0;
   const src =
     settings.companion === 'sora'
@@ -312,48 +390,142 @@ function FloatingCharacterInner({
       : frames?.[reactionIdx];
 
   const onRightSide =
-    typeof window !== 'undefined' ? pos.x > window.innerWidth * 0.55 : true;
+    typeof window !== 'undefined' ? pos.x > window.innerWidth * 0.45 : true;
   const onBottomHalf =
-    typeof window !== 'undefined' ? pos.y > window.innerHeight * 0.55 : false;
+    typeof window !== 'undefined' ? pos.y > window.innerHeight * 0.48 : false;
 
   return (
     <div
       ref={charRef}
       style={{
         transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`,
-        width: CHAR_SIZE,
-        height: CHAR_SIZE,
+        width: charSize,
+        height: charSize,
         touchAction: 'none',
       }}
       className="fixed top-0 left-0 z-40 select-none"
     >
-      {/* Context-Aware Speech Bubble */}
-      {showBubble && !menuOpen && (
+      {/* Interactive Mood Badge & Proactive AI Suggestion Bubble */}
+      {bubbleMode !== 'off' && !menuOpen && (
         <div
-          className={`pointer-events-none absolute w-56 rounded-2xl border border-blue-200 dark:border-blue-400/35 bg-white/95 dark:bg-[#14192D]/95 px-3.5 py-2.5 text-xs text-slate-800 dark:text-slate-100 shadow-lg ${
+          onPointerDown={(e) => e.stopPropagation()}
+          className={`animate-modal-pop absolute z-50 w-64 max-w-[calc(100vw-24px)] rounded-2xl border border-blue-200 dark:border-blue-400/35 bg-white/95 dark:bg-[#14192D]/95 backdrop-blur-md p-3.5 text-xs text-slate-800 dark:text-slate-100 shadow-xl ${
             onRightSide ? 'right-0' : 'left-0'
-          } ${onBottomHalf ? 'bottom-full mb-2.5' : 'top-full mt-2.5'}`}
+          } ${onBottomHalf ? 'bottom-full mb-3' : 'top-full mt-3'}`}
         >
-          <div className="flex items-center justify-between text-[11px] font-bold text-blue-700 dark:text-blue-300">
-            <span>{meta.name}</span>
-            <span className="tabular-nums text-rose-600 dark:text-rose-300">
-              Lv.{bondLevel}
-            </span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-bold text-blue-700 dark:text-blue-300 truncate">
+                {meta.name}
+              </span>
+              <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+                ·
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  cycleMoodBadge();
+                  scheduleBubbleAutoClose(6500);
+                }}
+                title="Tap to cycle companion mood"
+                className="rounded-lg bg-rose-50 dark:bg-rose-400/15 px-2 py-0.5 text-[11px] font-bold text-rose-600 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-400/25 transition-colors whitespace-nowrap"
+              >
+                {moodLabel} · Lv.{bondLevel}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBubbleMode('off')}
+              className="h-6 w-6 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-800 dark:hover:text-white shrink-0"
+              aria-label="Close companion bubble"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
-          <p className="mt-1 leading-snug">{message}</p>
+
+          {bubbleMode === 'tip' && activeSuggestion ? (
+            <div className="mt-2 space-y-2.5">
+              <div className="text-[11px] font-bold text-slate-900 dark:text-slate-50 flex items-center gap-1.5">
+                <Lightbulb className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                <span>{activeSuggestion.title}</span>
+              </div>
+              <p className="leading-relaxed text-slate-600 dark:text-slate-300">
+                {activeSuggestion.text}
+              </p>
+              <div className="flex items-center gap-2 pt-0.5">
+                {activeSuggestion.actionLabel && (
+                  <button
+                    type="button"
+                    onClick={handleSuggestionAction}
+                    className="flex-1 min-h-[38px] rounded-xl neon-btn px-3 py-1.5 text-[11px] font-bold whitespace-nowrap"
+                  >
+                    {activeSuggestion.actionLabel}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleOpenTipBubble();
+                  }}
+                  className="min-h-[38px] rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0D0E1A] px-3 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-600 whitespace-nowrap"
+                >
+                  Next Tip
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-2 space-y-2.5">
+              <p className="leading-relaxed text-slate-700 dark:text-slate-200">
+                {message}
+              </p>
+              <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleEnergyBoostTap();
+                  }}
+                  className="min-h-[36px] inline-flex items-center gap-1 rounded-xl border border-[#E4E1D8] dark:border-slate-700 bg-[#FBF9F6] dark:bg-[#0D0E1A] px-2.5 py-1 text-[11px] font-semibold text-blue-700 dark:text-sky-300 hover:border-blue-600 whitespace-nowrap"
+                >
+                  <Volume2 className="h-3 w-3" />
+                  Miyabi Voice
+                </button>
+                {settings.companion === 'miyabi' && (
+                  <button
+                    type="button"
+                    onClick={handleCycleMiyabiPose}
+                    className="min-h-[36px] inline-flex items-center gap-1 rounded-xl border border-rose-200 dark:border-rose-400/35 bg-rose-50/80 dark:bg-rose-400/10 px-2.5 py-1 text-[11px] font-bold text-rose-600 dark:text-rose-300 hover:border-rose-400 whitespace-nowrap"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    Pose
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleOpenTipBubble();
+                  }}
+                  className="min-h-[36px] inline-flex items-center gap-1 rounded-xl border border-amber-300/70 dark:border-amber-400/30 bg-amber-50/70 dark:bg-amber-400/10 px-2.5 py-1 text-[11px] font-bold text-amber-800 dark:text-amber-200 hover:border-amber-500 whitespace-nowrap"
+                >
+                  <Lightbulb className="h-3 w-3" />
+                  AI Tip
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Radial quick menu */}
+      {/* Quick Action Menu */}
       {menuOpen && (
         <div
-          className={`absolute z-50 w-48 rounded-2xl border border-[#E4E1D8] dark:border-blue-400/30 bg-white dark:bg-[#14192D] p-1.5 shadow-xl space-y-0.5 ${
+          onPointerDown={(e) => e.stopPropagation()}
+          className={`animate-modal-pop absolute z-50 w-52 rounded-2xl border border-[#E4E1D8] dark:border-blue-400/30 bg-white dark:bg-[#14192D] p-1.5 shadow-xl space-y-0.5 ${
             onRightSide ? 'right-0' : 'left-0'
           } ${onBottomHalf ? 'bottom-full mb-2.5' : 'top-full mt-2.5'}`}
         >
           <div className="flex items-center justify-between px-2 py-1 text-[11px] text-slate-500 dark:text-slate-400">
             <span className="font-bold text-blue-700 dark:text-blue-300">
-              {meta.name} · Lv.{bondLevel}
+              {meta.name} · {moodLabel}
             </span>
             <button
               type="button"
@@ -366,10 +538,28 @@ function FloatingCharacterInner({
           </div>
           <MenuBtn
             icon={<Zap className="h-3.5 w-3.5 text-rose-500" />}
-            label="Energy Boost Quote"
+            label="Miyabi Voice Boost"
             onClick={() => {
-              handleEnergyBoostTap();
+              void handleEnergyBoostTap();
               setMenuOpen(false);
+            }}
+          />
+          {settings.companion === 'miyabi' && (
+            <MenuBtn
+              icon={<Sparkles className="h-3.5 w-3.5 text-pink-500" />}
+              label="Next Cute Pose"
+              onClick={() => {
+                setMenuOpen(false);
+                handleCycleMiyabiPose();
+              }}
+            />
+          )}
+          <MenuBtn
+            icon={<Lightbulb className="h-3.5 w-3.5 text-amber-500" />}
+            label="Smart AI Suggestion"
+            onClick={() => {
+              setMenuOpen(false);
+              void handleOpenTipBubble();
             }}
           />
           <MenuBtn
@@ -406,26 +596,25 @@ function FloatingCharacterInner({
         </div>
       )}
 
-      {/* Energy Boost Ring + 4-way Sparkle Burst */}
-      {isEnergyBoosting && energyBoostNonce > 0 && (
-        <div
-          key={`float-boost-${energyBoostNonce}`}
-          className="pointer-events-none absolute inset-0 z-20"
+      {/* Interactive Floating Anime Reaction Mark (!, ?, ♪, ✦) */}
+      {activeMark && !isEnergyBoosting && !menuOpen && (
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (activeMark === 'idea' || activeMark === '!') {
+              void handleOpenTipBubble();
+            } else {
+              cycleMoodBadge();
+              showTimedBubble('quote', 5200);
+            }
+          }}
+          aria-label="Open companion suggestion"
+          className="animate-reaction-mark absolute -top-2 left-0 z-30 h-6 w-6 flex items-center justify-center bg-transparent hover:scale-125 transition-transform"
         >
-          <span className="animate-energy-halo absolute inset-0 rounded-full border-2 border-rose-500 dark:border-rose-400" />
-          <Zap
-            style={{ '--tx': '-22px', '--ty': '-24px' } as React.CSSProperties}
-            className="animate-energy-spark absolute top-1/2 left-1/2 -ml-2 -mt-2 h-4 w-4 text-amber-500 fill-amber-400"
-          />
-          <Sparkles
-            style={{ '--tx': '22px', '--ty': '-24px' } as React.CSSProperties}
-            className="animate-energy-spark absolute top-1/2 left-1/2 -ml-2 -mt-2 h-4 w-4 text-rose-500"
-          />
-          <Sparkles
-            style={{ '--tx': '0px', '--ty': '-34px' } as React.CSSProperties}
-            className="animate-energy-spark absolute top-1/2 left-1/2 -ml-2 -mt-2 h-4 w-4 text-blue-600"
-          />
-        </div>
+          <ReactionMarkGlyph mark={activeMark} />
+        </button>
       )}
 
       {/* Character body */}
@@ -442,45 +631,64 @@ function FloatingCharacterInner({
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            handleEnergyBoostTap();
+            void handleEnergyBoostTap();
           }
         }}
-        aria-label={`${meta.name} companion — tap for energy boost, drag to move`}
-        className="relative h-full w-full cursor-grab active:cursor-grabbing flex items-center justify-center focus-visible:outline-2 focus-visible:outline-blue-600 rounded-full group"
+        aria-label={`${meta.name} companion — tap for voice and energy boost, drag to move`}
+        className="relative h-full w-full cursor-grab active:cursor-grabbing flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 rounded-2xl group"
       >
         <div
-          className="pointer-events-none absolute inset-1 rounded-full blur-md opacity-60"
+          className="pointer-events-none absolute inset-1 rounded-full blur-md opacity-45"
           style={{ background: 'var(--neon-glow-1)' }}
+        />
+
+        {settings.companion === 'miyabi' && !isEnergyBoosting && (
+          <MiyabiPoseOverlay pose={miyabiPose} enabled={smoothEnabled} />
+        )}
+
+        <MiyabiSparkleFeedback
+          triggerKey={energyBoostNonce}
+          active={isEnergyBoosting && energyBoostNonce > 0}
         />
 
         <div
           ref={leanRef}
           className="relative h-full w-full flex items-center justify-center transition-transform duration-150"
         >
-          {src ? (
-            <img
-              key={isEnergyBoosting ? `boost-img-${energyBoostNonce}` : 'steady-img'}
-              src={src}
-              alt={meta.name}
-              referrerPolicy="no-referrer"
-              className={`h-full w-full ${
-                is2DPortrait
-                  ? 'rounded-full object-cover object-top border-2 border-white dark:border-[#14192D] shadow-lg'
-                  : 'object-contain drop-shadow-[0_6px_12px_rgba(29,78,216,0.24)]'
-              } ${
-                isEnergyBoosting
-                  ? 'animate-energy-boost'
-                  : settings.animationsEnabled && settings.animationLevel === 'smooth'
-                  ? 'animate-mascot'
-                  : ''
-              }`}
-              draggable={false}
-            />
-          ) : (
-            <span className="text-xs font-bold text-blue-700 dark:text-blue-200">
-              {meta.name}
-            </span>
-          )}
+          <div
+            className={`h-full w-full flex items-center justify-center ${
+              settings.companion === 'miyabi'
+                ? getMiyabiPoseClass(miyabiPose, smoothEnabled && !isEnergyBoosting)
+                : getIdlePoseClass(idlePose, smoothEnabled && !isEnergyBoosting)
+            }`}
+          >
+            {src ? (
+              <img
+                key={isEnergyBoosting ? `boost-img-${energyBoostNonce}` : 'steady-img'}
+                src={src}
+                alt={meta.name}
+                referrerPolicy="no-referrer"
+                className={`h-full w-full ${
+                  is2DPortrait
+                    ? 'rounded-full object-cover object-top border-2 border-white dark:border-[#14192D] shadow-lg'
+                    : 'object-contain drop-shadow-[0_6px_14px_rgba(29,78,216,0.22)]'
+                } ${
+                  isEnergyBoosting
+                    ? 'animate-energy-boost'
+                    : settings.companion !== 'miyabi' &&
+                      settings.animationsEnabled &&
+                      settings.animationLevel === 'smooth'
+                    ? 'animate-mascot'
+                    : ''
+                }`}
+                draggable={false}
+              />
+            ) : (
+              <span className="text-xs font-bold text-blue-700 dark:text-blue-200">
+                {meta.name}
+              </span>
+            )}
+          </div>
         </div>
 
         <button
@@ -491,9 +699,10 @@ function FloatingCharacterInner({
             setMenuOpen((o) => !o);
           }}
           aria-label="Open character quick menu"
-          className="absolute -bottom-0.5 -right-0.5 h-6 w-6 rounded-full bg-white dark:bg-[#14192D] border border-blue-200 dark:border-blue-400/45 text-blue-700 dark:text-blue-300 flex items-center justify-center shadow-md opacity-95 hover:scale-110 transition-transform"
+          title="Quick actions"
+          className="absolute -bottom-0.5 -right-0.5 h-5 w-5 flex items-center justify-center bg-transparent text-xs font-bold leading-none text-rose-500/75 dark:text-rose-300/80 drop-shadow-sm opacity-60 group-hover:opacity-100 hover:scale-125 focus-visible:opacity-100 transition-all"
         >
-          <Sparkles className="h-3 w-3" />
+          ✦
         </button>
       </div>
     </div>
@@ -513,7 +722,7 @@ function MenuBtn({
     <button
       type="button"
       onClick={onClick}
-      className="w-full min-h-[34px] flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
+      className="w-full min-h-[38px] flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
     >
       {icon}
       <span className="truncate">{label}</span>

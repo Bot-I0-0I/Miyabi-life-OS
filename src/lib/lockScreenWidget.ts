@@ -1,10 +1,12 @@
 // Lock-screen Media Session widget + Screen Wake Lock helper
 import { assetUrl } from './paths';
 
-function createSilentWavDataUrl(): string {
-  // 1-second silent 8kHz mono PCM WAV
+export type LockScreenStatus = 'off' | 'active' | 'needs-gesture';
+
+function createCarrierWavDataUrl(): string {
+  // 2-second ultra-quiet non-silent 8kHz mono PCM WAV so mobile OS & Chrome keep Media Session visible
   const sampleRate = 8000;
-  const numSamples = sampleRate;
+  const numSamples = sampleRate * 2;
   const buffer = new ArrayBuffer(44 + numSamples * 2);
   const view = new DataView(buffer);
 
@@ -28,12 +30,28 @@ function createSilentWavDataUrl(): string {
   writeStr(36, 'data');
   view.setUint32(40, numSamples * 2, true);
 
+  // Subtle ~48Hz ultra-low amplitude pulse so browser recognizes real non-zero media stream
+  for (let i = 0; i < numSamples; i++) {
+    const val = Math.round(Math.sin((2 * Math.PI * 48 * i) / sampleRate) * 90);
+    view.setInt16(44 + i * 2, val, true);
+  }
+
   const bytes = new Uint8Array(buffer);
   let binary = '';
   for (let i = 0; i < bytes.length; i++) {
     binary += String.fromCharCode(bytes[i]);
   }
   return `data:audio/wav;base64,${btoa(binary)}`;
+}
+
+function resolveAbsoluteAssetUrl(relativePath: string): string {
+  const rel = assetUrl(relativePath);
+  if (typeof window === 'undefined') return rel;
+  try {
+    return new URL(rel, window.location.href).href;
+  } catch {
+    return rel;
+  }
 }
 
 export interface LockScreenPayload {
@@ -53,13 +71,38 @@ class LockScreenWidgetManager {
   private audio: HTMLAudioElement | null = null;
   private wakeLock: WakeLockSentinel | null = null;
   private active = false;
+  private status: LockScreenStatus = 'off';
+  private lastPayload: LockScreenPayload | null = null;
   private handlers: LockScreenHandlers = {};
+  private listeners = new Set<(status: LockScreenStatus) => void>();
+
+  private setStatus(next: LockScreenStatus) {
+    this.status = next;
+    this.listeners.forEach((fn) => fn(next));
+  }
+
+  getStatus(): LockScreenStatus {
+    return this.status;
+  }
+
+  subscribeStatus(fn: (status: LockScreenStatus) => void): () => void {
+    this.listeners.add(fn);
+    fn(this.status);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+
+  isSessionActive(): boolean {
+    return this.active && this.status === 'active';
+  }
 
   private ensureAudio() {
     if (this.audio || typeof Audio === 'undefined') return;
-    const el = new Audio(createSilentWavDataUrl());
+    const el = new Audio(createCarrierWavDataUrl());
     el.loop = true;
-    el.volume = 0.001;
+    // Keep non-zero low volume (>= 0.05) so Android & iOS keep the lock-screen controls visible
+    el.volume = 0.06;
     el.setAttribute('playsinline', 'true');
     this.audio = el;
   }
@@ -74,32 +117,44 @@ class LockScreenWidgetManager {
       return;
     }
     const ms = navigator.mediaSession;
-    try {
-      ms.setActionHandler('play', () => {
-        this.audio?.play().catch(() => {});
-        ms.playbackState = 'playing';
-        this.handlers.onToggle?.();
-      });
-      ms.setActionHandler('pause', () => {
-        ms.playbackState = 'paused';
-        this.handlers.onToggle?.();
-      });
-      ms.setActionHandler('nexttrack', () => {
-        this.handlers.onCheer?.();
-      });
-      ms.setActionHandler('previoustrack', () => {
-        this.handlers.onQuickWater?.();
-      });
-    } catch {
-      // Some browsers restrict specific action keys
-    }
+    const safeBind = (action: MediaSessionAction, fn: () => void) => {
+      try {
+        ms.setActionHandler(action, fn);
+      } catch {
+        // unsupported key on this browser
+      }
+    };
+
+    safeBind('play', () => {
+      this.audio?.play().catch(() => {});
+      ms.playbackState = 'playing';
+      this.setStatus('active');
+      this.handlers.onToggle?.();
+    });
+    safeBind('pause', () => {
+      ms.playbackState = 'paused';
+      this.handlers.onToggle?.();
+    });
+    safeBind('nexttrack', () => {
+      this.handlers.onCheer?.();
+    });
+    safeBind('seekforward', () => {
+      this.handlers.onCheer?.();
+    });
+    safeBind('previoustrack', () => {
+      this.handlers.onQuickWater?.();
+    });
+    safeBind('seekbackward', () => {
+      this.handlers.onQuickWater?.();
+    });
   }
 
   async enable(payload: LockScreenPayload): Promise<boolean> {
     this.ensureAudio();
     this.active = true;
-    this.updateMetadata(payload);
+    this.lastPayload = payload;
     this.bindMediaActions();
+    this.applyMetadata(payload);
 
     if (this.audio) {
       try {
@@ -107,17 +162,38 @@ class LockScreenWidgetManager {
         if ('mediaSession' in navigator) {
           navigator.mediaSession.playbackState =
             payload.isPlaying === false ? 'paused' : 'playing';
+          if (typeof navigator.mediaSession.setPositionState === 'function') {
+            try {
+              navigator.mediaSession.setPositionState({
+                duration: 120,
+                playbackRate: 1,
+                position: 0,
+              });
+            } catch {
+              // ignore
+            }
+          }
         }
+        this.setStatus('active');
         return true;
       } catch {
+        this.setStatus('needs-gesture');
         return false;
       }
     }
+    this.setStatus('needs-gesture');
     return false;
+  }
+
+  async rearmIfNeeded(payload?: LockScreenPayload): Promise<boolean> {
+    const p = payload ?? this.lastPayload;
+    if (!p) return false;
+    return this.enable(p);
   }
 
   disable() {
     this.active = false;
+    this.setStatus('off');
     if (this.audio) {
       this.audio.pause();
     }
@@ -131,8 +207,7 @@ class LockScreenWidgetManager {
     this.releaseWakeLock().catch(() => {});
   }
 
-  updateMetadata(payload: LockScreenPayload) {
-    if (!this.active) return;
+  private applyMetadata(payload: LockScreenPayload) {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
       return;
     }
@@ -142,8 +217,16 @@ class LockScreenWidgetManager {
         artist: payload.subtitle,
         album: payload.statusLine,
         artwork: [
-          { src: assetUrl('pwa-192x192.png'), sizes: '192x192', type: 'image/png' },
-          { src: assetUrl('pwa-512x512.png'), sizes: '512x512', type: 'image/png' },
+          {
+            src: resolveAbsoluteAssetUrl('pwa-192x192.png'),
+            sizes: '192x192',
+            type: 'image/png',
+          },
+          {
+            src: resolveAbsoluteAssetUrl('pwa-512x512.png'),
+            sizes: '512x512',
+            type: 'image/png',
+          },
         ],
       });
       navigator.mediaSession.playbackState =
@@ -151,6 +234,12 @@ class LockScreenWidgetManager {
     } catch {
       // ignore
     }
+  }
+
+  updateMetadata(payload: LockScreenPayload) {
+    this.lastPayload = payload;
+    if (!this.active) return;
+    this.applyMetadata(payload);
   }
 
   async requestWakeLock(): Promise<boolean> {

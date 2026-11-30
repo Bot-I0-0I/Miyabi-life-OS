@@ -192,6 +192,7 @@ export function generateLocalInsights(
   snap: WeeklySnapshot,
   settings: UserSettings
 ): LocalInsightReport {
+  const tone = settings.aiTone ?? 'balanced';
   const observations: string[] = [];
 
   if (snap.avgCalories > 0) {
@@ -200,11 +201,17 @@ export function generateLocalInsights(
       (snap.avgProtein / Math.max(1, settings.proteinTarget)) * 100
     );
     observations.push(
-      `Nutrition averaged ${snap.avgCalories} kcal/day (${calDiff >= 0 ? '+' : ''}${calDiff} vs target) with ${snap.avgProtein}g protein (${proteinPct}% of goal).`
+      tone === 'tactical'
+        ? `Fuel: ${snap.avgCalories} kcal/day (${calDiff >= 0 ? '+' : ''}${calDiff} delta) · ${snap.avgProtein}g protein (${proteinPct}% target).`
+        : tone === 'gentle'
+        ? `You averaged ${snap.avgCalories} kcal and ${snap.avgProtein}g protein per active day (${proteinPct}% of your protein goal)—steady progress.`
+        : `Nutrition averaged ${snap.avgCalories} kcal/day (${calDiff >= 0 ? '+' : ''}${calDiff} vs target) with ${snap.avgProtein}g protein (${proteinPct}% of goal).`
     );
   } else {
     observations.push(
-      'No meals logged in the past 7 days yet — logging even 1–2 anchor meals unlocks calorie & macro trend accuracy.'
+      tone === 'tactical'
+        ? 'Fuel: 0 meals logged in 7 days. Log 1–2 staple meals daily to calibrate calorie and macro math.'
+        : 'No meals logged in the past 7 days yet — logging even 1–2 anchor meals unlocks calorie & macro trend accuracy.'
     );
   }
 
@@ -216,11 +223,17 @@ export function generateLocalInsights(
           )
         : String(snap.totalDistractions);
     observations.push(
-      `Focus time totaled ${snap.studyMinutes} min across ${snap.completedPomodoros} completed sessions (${avgDistract} distractions per completed block).`
+      tone === 'tactical'
+        ? `Focus: ${snap.studyMinutes}m logged across ${snap.completedPomodoros} blocks (${avgDistract} distractions/block).`
+        : tone === 'gentle'
+        ? `Nice work putting in ${snap.studyMinutes} minutes across ${snap.completedPomodoros} study blocks (${avgDistract} distractions per block).`
+        : `Focus time totaled ${snap.studyMinutes} min across ${snap.completedPomodoros} completed sessions (${avgDistract} distractions per completed block).`
     );
   } else {
     observations.push(
-      'Zero study focus minutes recorded this week — a single 15-minute warm-up Pomodoro is enough to start your streak.'
+      tone === 'tactical'
+        ? 'Focus: 0m logged this week. Execute a single 15m warm-up block today to break inertia.'
+        : 'Zero study focus minutes recorded this week — a single 15-minute warm-up Pomodoro is enough to start your streak.'
     );
   }
 
@@ -228,29 +241,50 @@ export function generateLocalInsights(
     (snap.avgWaterMl / Math.max(1, settings.waterTargetMl)) * 100
   );
   observations.push(
-    `Habits hit ${snap.habitCompletionPct}% weekly completion, ${snap.workoutsCompleted} workout${snap.workoutsCompleted === 1 ? '' : 's'} finished, and hydration averaged ${snap.avgWaterMl}ml/day (${hydrationPct}% of goal).`
+    tone === 'tactical'
+      ? `Execution: ${snap.habitCompletionPct}% habits · ${snap.workoutsCompleted} workouts · ${snap.avgWaterMl}ml/day hydration (${hydrationPct}%).`
+      : `Habits hit ${snap.habitCompletionPct}% weekly completion, ${snap.workoutsCompleted} workout${snap.workoutsCompleted === 1 ? '' : 's'} finished, and hydration averaged ${snap.avgWaterMl}ml/day (${hydrationPct}% of goal).`
   );
 
   // Determine highest-leverage actionable suggestion
   let suggestion =
-    'Keep your current rhythm steady and schedule one restorative evening check-in before bed.';
+    tone === 'tactical'
+      ? 'Protect your morning focus block and close tonight with one check-in.'
+      : tone === 'gentle'
+      ? 'Keep your steady pace—one calm check-in tonight will help lock in tomorrow cleanly.'
+      : 'Keep your current rhythm steady and schedule one restorative evening check-in before bed.';
 
   if (snap.avgWaterMl < settings.waterTargetMl * 0.6) {
-    suggestion = `Add a 250ml hydration tap right after waking up and before each study block to lift your ${snap.avgWaterMl}ml daily average closer to ${settings.waterTargetMl}ml.`;
+    suggestion =
+      tone === 'tactical'
+        ? `Action: Drink +250ml on wake-up and +250ml before study to lift hydration from ${snap.avgWaterMl}ml toward ${settings.waterTargetMl}ml.`
+        : `Add a 250ml hydration tap right after waking up and before each study block to lift your ${snap.avgWaterMl}ml daily average closer to ${settings.waterTargetMl}ml.`;
   } else if (snap.avgCalories > 0 && snap.avgProtein < settings.proteinTarget * 0.75) {
-    suggestion = `Boost daily protein by ~${Math.max(15, settings.proteinTarget - snap.avgProtein)}g with an easy anchor like Greek yogurt, boiled eggs, or chicken tikka.`;
+    const gap = Math.max(15, settings.proteinTarget - snap.avgProtein);
+    suggestion =
+      tone === 'tactical'
+        ? `Action: Add +${gap}g daily protein via eggs, Greek yogurt, paneer, or chicken breast.`
+        : `Boost daily protein by ~${gap}g with an easy anchor like Greek yogurt, boiled eggs, or chicken tikka.`;
   } else if (snap.studyMinutes === 0) {
     suggestion =
-      'Start tomorrow with one low-friction 15-minute study timer from the Overview tab to build focus momentum.';
+      tone === 'tactical'
+        ? 'Action: Run one 15-minute study timer from Overview right now to initialize your streak.'
+        : 'Start tomorrow with one low-friction 15-minute study timer from the Overview tab to build focus momentum.';
   } else if (snap.totalDistractions > snap.completedPomodoros * 1.5 && snap.totalDistractions > 2) {
     suggestion =
-      'Try shorter 15–20 minute focus blocks with notifications silenced to cut mid-session tab switches.';
+      tone === 'tactical'
+        ? 'Action: Drop block length to 15–20m and silence notifications to cut mid-block switches.'
+        : 'Try shorter 15–20 minute focus blocks with notifications silenced to cut mid-session tab switches.';
   } else if (snap.workoutsCompleted < 2) {
     suggestion =
-      'Complete a quick low-energy Recovery & Mobility readiness workout twice this week to boost baseline energy.';
+      tone === 'tactical'
+        ? 'Action: Complete two Recovery & Mobility sessions this week to raise baseline energy.'
+        : 'Complete a quick low-energy Recovery & Mobility readiness workout twice this week to boost baseline energy.';
   } else if (snap.checkInCount < 3) {
     suggestion =
-      'Log one quick mood & energy check-in every afternoon so your weekly trend chart reflects how your habits affect focus.';
+      tone === 'tactical'
+        ? 'Action: Log 1 afternoon energy/focus check-in daily to map habit impact.'
+        : 'Log one quick mood & energy check-in every afternoon so your weekly trend chart reflects how your habits affect focus.';
   }
 
   return { observations, suggestion };

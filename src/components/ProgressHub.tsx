@@ -3,6 +3,7 @@ import { AlarmClock, BarChart3, Snowflake } from 'lucide-react';
 import type { Alarm } from '../lib/db';
 import { AlarmsView } from './AlarmsView';
 import { CheckIns } from './CheckIns';
+import { MedalsShowcase } from './MedalsShowcase';
 import { WinterArcView } from './WinterArcView';
 
 interface ProgressHubProps {
@@ -58,7 +59,10 @@ export function ProgressHub({ onRingAlarm }: ProgressHubProps) {
       ) : section === 'arc' ? (
         <WinterArcView />
       ) : (
-        <CheckIns />
+        <div className="space-y-5">
+          <MedalsShowcase compact />
+          <CheckIns />
+        </div>
       )}
     </div>
   );

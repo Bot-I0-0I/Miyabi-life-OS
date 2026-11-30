@@ -123,33 +123,69 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Crisp High-Contrast Surface Cards */
+/* Crisp High-Contrast Surface Cards with Calm Minimalist Elevation */
 .anime-card {
-  background-color: var(--bg-surface);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(252, 250, 247, 0.96) 100%);
   border: 1px solid var(--border-line);
-  border-radius: 1.25rem;
+  border-radius: 1.125rem;
   box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
     0 2px 12px -4px rgba(15, 23, 42, 0.05),
-    0 1px 2px rgba(15, 23, 42, 0.04);
+    0 1px 2px rgba(15, 23, 42, 0.03);
   transition:
     transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
     border-color 180ms ease,
     box-shadow 180ms ease;
 }
 
+.dark .anime-card {
+  background: linear-gradient(180deg, rgba(22, 28, 52, 0.94) 0%, rgba(16, 21, 40, 0.94) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(148, 163, 184, 0.08),
+    0 6px 20px -10px rgba(0, 0, 0, 0.45);
+}
+
+.anime-card-tint-cobalt {
+  background: linear-gradient(145deg, rgba(239, 246, 255, 0.92) 0%, rgba(255, 255, 255, 0.98) 70%);
+}
+
+.dark .anime-card-tint-cobalt {
+  background: linear-gradient(145deg, rgba(30, 58, 138, 0.28) 0%, rgba(18, 24, 46, 0.96) 75%);
+}
+
+.anime-card-tint-coral {
+  background: linear-gradient(145deg, rgba(255, 241, 242, 0.92) 0%, rgba(255, 255, 255, 0.98) 70%);
+}
+
+.dark .anime-card-tint-coral {
+  background: linear-gradient(145deg, rgba(136, 19, 55, 0.25) 0%, rgba(18, 24, 46, 0.96) 75%);
+}
+
+.anime-card-tint-mint {
+  background: linear-gradient(145deg, rgba(236, 253, 245, 0.9) 0%, rgba(255, 255, 255, 0.98) 70%);
+}
+
+.dark .anime-card-tint-mint {
+  background: linear-gradient(145deg, rgba(6, 78, 59, 0.25) 0%, rgba(18, 24, 46, 0.96) 75%);
+}
+
 .anime-card-interactive:hover {
   transform: translateY(-2px);
   border-color: var(--neon-glow-1);
   box-shadow:
-    0 10px 24px -8px var(--neon-glow-1),
+    0 12px 28px -10px var(--neon-glow-1),
     0 4px 12px -4px var(--neon-glow-2);
+}
+
+.anime-card-interactive:active {
+  transform: scale(0.99);
 }
 
 .neon-frame {
   border: 1px solid var(--neon-glow-1);
   box-shadow:
     0 0 0 1px var(--neon-glow-1),
-    0 10px 28px -10px var(--neon-glow-1),
+    0 12px 32px -12px var(--neon-glow-1),
     0 4px 14px -6px var(--neon-glow-2);
 }
 
@@ -176,16 +212,45 @@
   box-shadow: 0 0 10px var(--neon-glow-1);
 }
 
-/* Smooth GPU-only keyframes */
+/* Smooth GPU-only keyframes (anime-enter avoids transform so fixed children remain viewport-anchored) */
 @keyframes anime-enter {
   from {
     opacity: 0;
-    transform: translate3d(0, 8px, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
   }
+}
+
+@keyframes modal-pop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-modal-pop {
+  animation: modal-pop 190ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes alarm-ring-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.45);
+  }
+  50% {
+    transform: scale(1.04);
+    box-shadow: 0 0 0 14px rgba(244, 63, 94, 0);
+  }
+}
+
+.animate-alarm-pulse {
+  animation: alarm-ring-pulse 1.3s ease-in-out infinite;
 }
 
 @keyframes sakura-drift {
@@ -302,11 +367,666 @@
   will-change: transform, opacity;
 }
 
+@keyframes sparkle-glint {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.35) rotate(-18deg);
+  }
+  28% {
+    opacity: 1;
+    transform: translate3d(var(--gx, 4px), -5px, 0) scale(1.12) rotate(6deg);
+  }
+  70% {
+    opacity: 0.85;
+    transform: translate3d(var(--gx, 6px), -12px, 0) scale(0.92) rotate(16deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--gx, 8px), -18px, 0) scale(0.45) rotate(28deg);
+  }
+}
+
+.animate-sparkle-glint {
+  animation: sparkle-glint 820ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes reaction-mark-pop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.65);
+  }
+  20% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1.08);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(0, -6px, 0) scale(1);
+  }
+  80% {
+    opacity: 1;
+    transform: translate3d(0, -3px, 0) scale(1.03);
+  }
+  100% {
+    opacity: 0.96;
+    transform: translate3d(0, -5px, 0) scale(1);
+  }
+}
+
+.animate-reaction-mark {
+  animation: reaction-mark-pop 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite alternate;
+  will-change: transform, opacity;
+}
+
+@keyframes bokeh-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(18px, -16px, 0) scale(1.07);
+  }
+}
+
+.animate-bokeh {
+  animation: bokeh-drift var(--bokeh-duration, 18s) ease-in-out infinite;
+  animation-delay: var(--bokeh-delay, 0s);
+  will-change: transform;
+}
+
+.mascot-pose {
+  transition: transform 420ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+
+.mascot-pose-look-left {
+  transform: translate3d(-3px, 0, 0) rotate(-5deg) scaleX(-1);
+}
+
+.mascot-pose-look-right {
+  transform: translate3d(3px, 0, 0) rotate(5deg);
+}
+
+.mascot-pose-tilt-curious {
+  transform: translate3d(0, -2px, 0) rotate(-7deg);
+}
+
+.mascot-pose-nod {
+  transform: translate3d(0, 3px, 0) scale(0.98);
+}
+
+/* ==========================================================================
+   Complete UI Modes (Replaces layout chrome, card geometry & visual tone)
+   ========================================================================== */
+
+/* 2. Visual Novel HUD */
+:root[data-ui="visual-novel"] {
+  --bg-canvas: #f3f6ff;
+  --bg-surface: rgba(255, 255, 255, 0.84);
+  --border-line: rgba(99, 102, 241, 0.24);
+}
+
+.dark[data-ui="visual-novel"] {
+  --bg-canvas: #080d1d;
+  --bg-surface: rgba(16, 23, 48, 0.78);
+  --border-line: rgba(129, 140, 248, 0.32);
+}
+
+:root[data-ui="visual-novel"] .anime-card {
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(99, 102, 241, 0.24);
+  border-radius: 1.25rem;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 12px 32px -14px rgba(30, 64, 175, 0.18);
+}
+
+.dark[data-ui="visual-novel"] .anime-card {
+  background: rgba(15, 22, 46, 0.78);
+  border: 1px solid rgba(129, 140, 248, 0.3);
+  box-shadow:
+    inset 0 1px 0 rgba(199, 210, 254, 0.12),
+    0 14px 36px -14px rgba(0, 0, 0, 0.65);
+}
+
+:root[data-ui="visual-novel"] .ui-shell-sidebar,
+:root[data-ui="visual-novel"] .ui-shell-header,
+:root[data-ui="visual-novel"] .ui-shell-bottomnav {
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(16px);
+  border-color: rgba(99, 102, 241, 0.2);
+}
+
+.dark[data-ui="visual-novel"] .ui-shell-sidebar,
+.dark[data-ui="visual-novel"] .ui-shell-header,
+.dark[data-ui="visual-novel"] .ui-shell-bottomnav {
+  background: rgba(10, 15, 34, 0.82);
+  border-color: rgba(129, 140, 248, 0.24);
+}
+
+/* 3. Kawaii Sticker Journal */
+:root[data-ui="kawaii-journal"] {
+  --bg-canvas: #fff7fa;
+  --bg-surface: #ffffff;
+  --bg-subtle: #fff0f5;
+  --border-line: #fbcfe8;
+}
+
+.dark[data-ui="kawaii-journal"] {
+  --bg-canvas: #161124;
+  --bg-surface: #201934;
+  --bg-subtle: #1b142c;
+  --border-line: rgba(244, 114, 182, 0.32);
+}
+
+:root[data-ui="kawaii-journal"] .anime-card {
+  position: relative;
+  background: linear-gradient(180deg, #ffffff 0%, #fff9fc 100%);
+  border: 2px dashed rgba(244, 114, 182, 0.45);
+  border-radius: 1.5rem;
+  box-shadow:
+    0 6px 0 rgba(251, 207, 232, 0.55),
+    0 12px 24px -10px rgba(244, 63, 94, 0.14);
+}
+
+.dark[data-ui="kawaii-journal"] .anime-card {
+  position: relative;
+  background: linear-gradient(180deg, rgba(35, 27, 58, 0.96) 0%, rgba(28, 21, 47, 0.96) 100%);
+  border: 2px dashed rgba(244, 114, 182, 0.38);
+  box-shadow:
+    0 6px 0 rgba(190, 24, 93, 0.24),
+    0 12px 26px -10px rgba(0, 0, 0, 0.5);
+}
+
+:root[data-ui="kawaii-journal"] .neon-btn {
+  border-radius: 9999px;
+  box-shadow:
+    0 4px 0 rgba(190, 24, 93, 0.22),
+    0 8px 18px -6px var(--neon-glow-2);
+}
+
+:root[data-ui="kawaii-journal"] .ui-shell-sidebar,
+:root[data-ui="kawaii-journal"] .ui-shell-header,
+:root[data-ui="kawaii-journal"] .ui-shell-bottomnav {
+  background: rgba(255, 248, 252, 0.92);
+  border-color: rgba(244, 114, 182, 0.32);
+}
+
+.dark[data-ui="kawaii-journal"] .ui-shell-sidebar,
+.dark[data-ui="kawaii-journal"] .ui-shell-header,
+.dark[data-ui="kawaii-journal"] .ui-shell-bottomnav {
+  background: rgba(26, 20, 44, 0.94);
+  border-color: rgba(244, 114, 182, 0.28);
+}
+
+/* 4. Cyber Manga HUD */
+:root[data-ui="cyber-manga"] {
+  --bg-canvas: #f5f5f4;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eae9e6;
+  --border-line: #0f172a;
+}
+
+.dark[data-ui="cyber-manga"] {
+  --bg-canvas: #070913;
+  --bg-surface: #101526;
+  --bg-subtle: #0b0f1d;
+  --border-line: #38bdf8;
+}
+
+:root[data-ui="cyber-manga"] .anime-card {
+  background: #ffffff;
+  border: 2px solid #0f172a;
+  border-radius: 0.45rem 1rem 0.45rem 1rem;
+  box-shadow: 4px 4px 0px #0f172a;
+}
+
+.dark[data-ui="cyber-manga"] .anime-card {
+  background: #101526;
+  border: 2px solid rgba(56, 189, 248, 0.72);
+  border-radius: 0.45rem 1rem 0.45rem 1rem;
+  box-shadow: 4px 4px 0px rgba(56, 189, 248, 0.38);
+}
+
+:root[data-ui="cyber-manga"] .anime-card-interactive:hover {
+  transform: translate(-2px, -2px);
+  box-shadow: 6px 6px 0px var(--neon-primary);
+}
+
+:root[data-ui="cyber-manga"] .neon-btn {
+  border: 2px solid #0f172a;
+  border-radius: 0.35rem 0.75rem 0.35rem 0.75rem;
+  box-shadow: 3px 3px 0px #0f172a;
+}
+
+.dark[data-ui="cyber-manga"] .neon-btn {
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  box-shadow: 3px 3px 0px rgba(56, 189, 248, 0.5);
+}
+
+:root[data-ui="cyber-manga"] .ui-shell-sidebar,
+:root[data-ui="cyber-manga"] .ui-shell-header,
+:root[data-ui="cyber-manga"] .ui-shell-bottomnav {
+  background: #ffffff;
+  border-color: #0f172a;
+  border-width: 2px;
+}
+
+.dark[data-ui="cyber-manga"] .ui-shell-sidebar,
+.dark[data-ui="cyber-manga"] .ui-shell-header,
+.dark[data-ui="cyber-manga"] .ui-shell-bottomnav {
+  background: #0d1222;
+  border-color: rgba(56, 189, 248, 0.48);
+}
+
+/* ==========================================================================
+   Original Miyabi 6 Animated CSS Poses (GPU-only transform)
+   ========================================================================== */
+@keyframes miyabi-pose-wave {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(-3deg);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0) rotate(5deg) scale(1.03);
+  }
+}
+
+@keyframes miyabi-pose-point {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  45% {
+    transform: translate3d(4px, -3px, 0) rotate(6deg);
+  }
+  75% {
+    transform: translate3d(2px, -1px, 0) rotate(3deg);
+  }
+}
+
+@keyframes miyabi-pose-sleep {
+  0%,
+  100% {
+    transform: translate3d(0, 2px, 0) rotate(-3deg) scale(0.98);
+  }
+  50% {
+    transform: translate3d(0, 5px, 0) rotate(-6deg) scale(0.96);
+  }
+}
+
+@keyframes miyabi-pose-worried {
+  0%,
+  100% {
+    transform: translate3d(0, 1px, 0) rotate(0deg) scale(0.97);
+  }
+  25% {
+    transform: translate3d(-2px, 2px, 0) rotate(-3deg) scale(0.97);
+  }
+  75% {
+    transform: translate3d(2px, 2px, 0) rotate(3deg) scale(0.97);
+  }
+}
+
+@keyframes miyabi-pose-celebrate {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  25% {
+    transform: translate3d(0, -7px, 0) rotate(-6deg) scale(1.06);
+  }
+  50% {
+    transform: translate3d(0, -2px, 0) rotate(0deg) scale(1.02);
+  }
+  75% {
+    transform: translate3d(0, -7px, 0) rotate(6deg) scale(1.06);
+  }
+}
+
+@keyframes miyabi-pose-sit {
+  0%,
+  100% {
+    transform: translate3d(0, 1px, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0) scale(1.01);
+  }
+}
+
+.pose-miyabi-wave {
+  animation: miyabi-pose-wave 2.1s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pose-miyabi-point {
+  animation: miyabi-pose-point 2.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pose-miyabi-sleep {
+  animation: miyabi-pose-sleep 3.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pose-miyabi-worried {
+  animation: miyabi-pose-worried 1.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pose-miyabi-celebrate {
+  animation: miyabi-pose-celebrate 1.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pose-miyabi-sit {
+  animation: miyabi-pose-sit 3.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes miyabi-pose-twirl {
+  0% {
+    transform: perspective(360px) translate3d(0, 0, 0) rotateY(0deg) scale(1);
+  }
+  45% {
+    transform: perspective(360px) translate3d(0, -8px, 0) rotateY(180deg) scale(1.06);
+  }
+  100% {
+    transform: perspective(360px) translate3d(0, 0, 0) rotateY(360deg) scale(1);
+  }
+}
+
+@keyframes miyabi-pose-heart {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  18% {
+    transform: translate3d(0, -7px, 0) rotate(-4deg) scale(1.07);
+  }
+  36% {
+    transform: translate3d(0, -1px, 0) rotate(2deg) scale(0.99);
+  }
+  56% {
+    transform: translate3d(0, -8px, 0) rotate(4deg) scale(1.08);
+  }
+  78% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+}
+
+@keyframes miyabi-pose-peek {
+  0%,
+  100% {
+    transform: translate3d(-4px, 1px, 0) rotate(-7deg) scale(0.99);
+  }
+  50% {
+    transform: translate3d(5px, -1px, 0) rotate(6deg) scale(1.02);
+  }
+}
+
+@keyframes miyabi-pose-wink {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(-3deg) scale(1);
+  }
+  40% {
+    transform: translate3d(3px, -5px, 0) rotate(7deg) scale(1.06);
+  }
+  70% {
+    transform: translate3d(-1px, -2px, 0) rotate(-2deg) scale(1.02);
+  }
+}
+
+@keyframes miyabi-pose-think {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(-5deg);
+  }
+  50% {
+    transform: translate3d(2px, -4px, 0) rotate(-11deg) scale(1.02);
+  }
+}
+
+@keyframes miyabi-pose-dance {
+  0%,
+  100% {
+    transform: translate3d(-4px, -1px, 0) rotate(-6deg) scale(1.02);
+  }
+  25% {
+    transform: translate3d(0, -6px, 0) rotate(0deg) scale(1.05);
+  }
+  50% {
+    transform: translate3d(4px, -1px, 0) rotate(6deg) scale(1.02);
+  }
+  75% {
+    transform: translate3d(0, -6px, 0) rotate(0deg) scale(1.05);
+  }
+}
+
+.pose-miyabi-twirl {
+  animation: miyabi-pose-twirl 1.7s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform;
+}
+
+.pose-miyabi-heart {
+  animation: miyabi-pose-heart 1.65s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pose-miyabi-peek {
+  animation: miyabi-pose-peek 2.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pose-miyabi-wink {
+  animation: miyabi-pose-wink 1.9s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pose-miyabi-think {
+  animation: miyabi-pose-think 2.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pose-miyabi-dance {
+  animation: miyabi-pose-dance 1.35s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* 4 Special Event Miyabi Animations (Reading, Drinking Tea, Stretching, Surprised) */
+@keyframes miyabi-pose-reading {
+  0%,
+  100% {
+    transform: translate3d(-2px, 1px, 0) rotate(-4deg) scale(1);
+  }
+  35% {
+    transform: translate3d(2px, 0px, 0) rotate(-1deg) scale(1.01);
+  }
+  58% {
+    transform: translate3d(0, 3px, 0) rotate(2deg) scale(0.99);
+  }
+  82% {
+    transform: translate3d(-1px, 1px, 0) rotate(-3deg) scale(1);
+  }
+}
+
+@keyframes miyabi-pose-tea {
+  0%,
+  100% {
+    transform: translate3d(0, 1px, 0) rotate(0deg) scale(1);
+  }
+  32% {
+    transform: translate3d(1px, -3px, 0) rotate(-6deg) scale(1.02);
+  }
+  62% {
+    transform: translate3d(0, 2px, 0) rotate(2deg) scale(1.01);
+  }
+}
+
+@keyframes miyabi-pose-stretch {
+  0%,
+  100% {
+    transform: translate3d(0, 2px, 0) scaleX(1.03) scaleY(0.96) rotate(0deg);
+  }
+  35% {
+    transform: translate3d(0, -8px, 0) scaleX(0.95) scaleY(1.08) rotate(-4deg);
+  }
+  65% {
+    transform: translate3d(0, -7px, 0) scaleX(0.96) scaleY(1.07) rotate(4deg);
+  }
+  85% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes miyabi-pose-surprised {
+  0% {
+    transform: translate3d(0, 3px, 0) scale(0.94) rotate(0deg);
+  }
+  20% {
+    transform: translate3d(0, -11px, 0) scale(1.09) rotate(-5deg);
+  }
+  38% {
+    transform: translate3d(2px, -7px, 0) scale(1.05) rotate(5deg);
+  }
+  56% {
+    transform: translate3d(-2px, -5px, 0) scale(1.04) rotate(-3deg);
+  }
+  78%,
+  100% {
+    transform: translate3d(0, -1px, 0) scale(1.01) rotate(0deg);
+  }
+}
+
+@keyframes tea-steam-rise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.8);
+  }
+  40% {
+    opacity: 0.85;
+    transform: translate3d(2px, -3px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-2px, -11px, 0) scale(1.1);
+  }
+}
+
+@keyframes book-page-tilt {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(-3deg);
+  }
+  50% {
+    transform: translate3d(0, -2px, 0) rotate(3deg);
+  }
+}
+
+.pose-miyabi-reading {
+  animation: miyabi-pose-reading 3s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pose-miyabi-tea {
+  animation: miyabi-pose-tea 3.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pose-miyabi-stretch {
+  animation: miyabi-pose-stretch 2.3s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform;
+}
+
+.pose-miyabi-surprised {
+  animation: miyabi-pose-surprised 1.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform;
+}
+
+.animate-tea-steam {
+  animation: tea-steam-rise 2.1s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-book-tilt {
+  animation: book-page-tilt 2.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes medal-gleam {
+  0% {
+    transform: translate3d(-120%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+  35% {
+    opacity: 0.55;
+  }
+  70% {
+    transform: translate3d(160%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(160%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+.animate-medal-gleam {
+  animation: medal-gleam 4.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 :root[data-motion="minimal"] .animate-sakura,
 :root[data-motion="minimal"] .animate-mascot,
+:root[data-motion="minimal"] .animate-bokeh,
+:root[data-motion="minimal"] .animate-reaction-mark,
+:root[data-motion="minimal"] .animate-medal-gleam,
+:root[data-motion="minimal"] .pose-miyabi-wave,
+:root[data-motion="minimal"] .pose-miyabi-point,
+:root[data-motion="minimal"] .pose-miyabi-sleep,
+:root[data-motion="minimal"] .pose-miyabi-worried,
+:root[data-motion="minimal"] .pose-miyabi-celebrate,
+:root[data-motion="minimal"] .pose-miyabi-sit,
+:root[data-motion="minimal"] .pose-miyabi-twirl,
+:root[data-motion="minimal"] .pose-miyabi-heart,
+:root[data-motion="minimal"] .pose-miyabi-peek,
+:root[data-motion="minimal"] .pose-miyabi-wink,
+:root[data-motion="minimal"] .pose-miyabi-think,
+:root[data-motion="minimal"] .pose-miyabi-dance,
+:root[data-motion="minimal"] .pose-miyabi-reading,
+:root[data-motion="minimal"] .pose-miyabi-tea,
+:root[data-motion="minimal"] .pose-miyabi-stretch,
+:root[data-motion="minimal"] .pose-miyabi-surprised,
+:root[data-motion="minimal"] .animate-tea-steam,
+:root[data-motion="minimal"] .animate-book-tilt,
 :root[data-motion="off"] .animate-sakura,
 :root[data-motion="off"] .animate-mascot,
+:root[data-motion="off"] .animate-bokeh,
+:root[data-motion="off"] .animate-reaction-mark,
+:root[data-motion="off"] .animate-medal-gleam,
+:root[data-motion="off"] .pose-miyabi-wave,
+:root[data-motion="off"] .pose-miyabi-point,
+:root[data-motion="off"] .pose-miyabi-sleep,
+:root[data-motion="off"] .pose-miyabi-worried,
+:root[data-motion="off"] .pose-miyabi-celebrate,
+:root[data-motion="off"] .pose-miyabi-sit,
+:root[data-motion="off"] .pose-miyabi-twirl,
+:root[data-motion="off"] .pose-miyabi-heart,
+:root[data-motion="off"] .pose-miyabi-peek,
+:root[data-motion="off"] .pose-miyabi-wink,
+:root[data-motion="off"] .pose-miyabi-think,
+:root[data-motion="off"] .pose-miyabi-dance,
+:root[data-motion="off"] .pose-miyabi-reading,
+:root[data-motion="off"] .pose-miyabi-tea,
+:root[data-motion="off"] .pose-miyabi-stretch,
+:root[data-motion="off"] .pose-miyabi-surprised,
+:root[data-motion="off"] .animate-tea-steam,
+:root[data-motion="off"] .animate-book-tilt,
 :root[data-motion="off"] .animate-sparkle,
+:root[data-motion="off"] .animate-sparkle-glint,
 :root[data-motion="off"] .animate-energy-boost,
 :root[data-motion="off"] .animate-energy-halo,
 :root[data-motion="off"] .animate-energy-spark,
@@ -317,7 +1037,29 @@
 @media (prefers-reduced-motion: reduce) {
   .animate-sakura,
   .animate-mascot,
+  .animate-bokeh,
+  .animate-reaction-mark,
+  .animate-medal-gleam,
+  .pose-miyabi-wave,
+  .pose-miyabi-point,
+  .pose-miyabi-sleep,
+  .pose-miyabi-worried,
+  .pose-miyabi-celebrate,
+  .pose-miyabi-sit,
+  .pose-miyabi-twirl,
+  .pose-miyabi-heart,
+  .pose-miyabi-peek,
+  .pose-miyabi-wink,
+  .pose-miyabi-think,
+  .pose-miyabi-dance,
+  .pose-miyabi-reading,
+  .pose-miyabi-tea,
+  .pose-miyabi-stretch,
+  .pose-miyabi-surprised,
+  .animate-tea-steam,
+  .animate-book-tilt,
   .animate-sparkle,
+  .animate-sparkle-glint,
   .animate-energy-boost,
   .animate-energy-halo,
   .animate-energy-spark,

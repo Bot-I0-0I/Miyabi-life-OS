@@ -11,6 +11,7 @@ import {
   type StickerKey,
 } from '../lib/db';
 import { buildWeeklySnapshot } from '../lib/insights';
+import { syncTodayWinterArcProgress } from '../lib/metrics';
 import { playSuccessChime } from '../lib/sfx';
 import { AISummary } from './AISummary';
 import { AnimeSticker } from './AnimeSticker';
@@ -36,7 +37,7 @@ const ACTIVITIES = [
 export function CheckIns() {
   const today = getLocalDateStr();
   const last7 = useMemo(() => getLastNDates(7), []);
-  const { settings, triggerMood } = useCompanion();
+  const { settings, triggerMood, triggerPose } = useCompanion();
 
   const [energy, setEnergy] = useState(3);
   const [focus, setFocus] = useState(3);
@@ -130,6 +131,7 @@ export function CheckIns() {
       activity,
     } as MicroCheckIn);
     playSuccessChime();
+    await syncTodayWinterArcProgress(today);
     triggerMood('love', `Logged check-in (${mood}, energy ${energy}/5).`);
   };
 
@@ -150,7 +152,10 @@ export function CheckIns() {
     }
     setReflectionSaved(true);
     playSuccessChime();
-    triggerMood('blush', 'Evening reflection saved locally.');
+    await syncTodayWinterArcProgress(today);
+    triggerPose('tea', 'Unwinding with warm tea. Evening reflection saved locally.', 4800, {
+      silent: true,
+    });
   };
 
   return (
@@ -186,8 +191,8 @@ export function CheckIns() {
       <AISummary snapshot={snapshot} settings={settings} />
 
       {/* Check-in + Evening Reflection */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <section className="lg:col-span-6 anime-card p-5 space-y-4">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
+        <section className="lg:col-span-6 anime-card anime-card-tint-cobalt p-4 sm:p-5 space-y-4">
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-cyan-600 dark:text-pink-300" />
             <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">
@@ -268,8 +273,8 @@ export function CheckIns() {
           </button>
         </section>
 
-        <section className="lg:col-span-6 space-y-5">
-          <div className="anime-card p-5 space-y-3">
+        <section className="lg:col-span-6 space-y-4 sm:space-y-5">
+          <div className="anime-card anime-card-tint-coral p-4 sm:p-5 space-y-3">
             <div className="flex items-center gap-2">
               <Moon className="h-4 w-4 text-pink-500 dark:text-pink-300" />
               <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">

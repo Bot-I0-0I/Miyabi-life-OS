@@ -35,6 +35,11 @@ import {
   type TopicColor,
 } from '../lib/db';
 import { lockScreenWidget } from '../lib/lockScreenWidget';
+import {
+  computeActiveDateSet,
+  computeConsistencyStreak,
+  syncTodayWinterArcProgress,
+} from '../lib/metrics';
 import { getMotivationQuote, type AnimeQuote } from '../lib/quotes';
 import {
   playDistraction,
@@ -108,8 +113,14 @@ function formatTime(seconds: number) {
 export function StudyFocus() {
   const today = getLocalDateStr();
   const last14 = useMemo(() => getLastNDates(14), []);
-  const { settings, mood, triggerMood, triggerEnergyBoost, updateSettings } =
-    useCompanion();
+  const {
+    settings,
+    mood,
+    triggerMood,
+    triggerPose,
+    triggerEnergyBoost,
+    updateSettings,
+  } = useCompanion();
   const companionMeta = COMPANION_INFO[settings.companion] ?? COMPANION_INFO.miyabi;
 
   const [subTab, setSubTab] = useState<StudySubTab>('focus');
@@ -252,18 +263,42 @@ export function StudyFocus() {
     (allSessions?.reduce((s, x) => s + x.actualDuration, 0) ?? 0) / 3600
   ).toFixed(1);
 
+  const hydration14 = useLiveQuery(
+    () => db.hydrationLogs.where('date').anyOf(last14).toArray(),
+    [last14]
+  );
+  const habitLogs14 = useLiveQuery(
+    () => db.habitLogs.where('date').anyOf(last14).toArray(),
+    [last14]
+  );
+  const workout14 = useLiveQuery(
+    () => db.workoutLogs.where('date').anyOf(last14).toArray(),
+    [last14]
+  );
+  const food14 = useLiveQuery(
+    () => db.foodLogs.where('date').anyOf(last14).toArray(),
+    [last14]
+  );
+
   const studyStreak = useMemo(() => {
-    if (!allSessions) return 0;
-    const activeDates = new Set(
-      allSessions.filter((s) => s.actualDuration >= 60).map((s) => s.date)
-    );
-    let streak = 0;
-    for (let i = last14.length - 1; i >= 0; i--) {
-      if (activeDates.has(last14[i])) streak++;
-      else if (i < last14.length - 1) break;
-    }
-    return streak;
-  }, [allSessions, last14]);
+    const activeDates = computeActiveDateSet({
+      studySessions: allSessions ?? [],
+      hydrationLogs: hydration14 ?? [],
+      habitLogs: habitLogs14 ?? [],
+      workoutLogs: workout14 ?? [],
+      foodLogs: food14 ?? [],
+      recoveredDates: settings.recoveredDates,
+    });
+    return computeConsistencyStreak(activeDates, last14);
+  }, [
+    allSessions,
+    hydration14,
+    habitLogs14,
+    workout14,
+    food14,
+    settings.recoveredDates,
+    last14,
+  ]);
 
   const topicStats = useMemo(() => {
     const map = new Map<number, { minutes: number; count: number }>();
@@ -421,7 +456,10 @@ export function StudyFocus() {
       label: topic.title,
     });
     playSuccessChime();
-    triggerMood('celebrate', `Logged +${mins}m for ${topic.title}!`);
+    await syncTodayWinterArcProgress(today);
+    triggerPose('reading', `Logged +${mins}m study for ${topic.title}!`, 4800, {
+      silent: true,
+    });
   };
 
   const finishSession = useCallback(() => {
@@ -453,11 +491,19 @@ export function StudyFocus() {
     setLastSession(session);
     setPhase('completed');
     playSessionComplete();
-    triggerMood('celebrate', `Block finished for ${resolvedLabel}!`);
+    triggerPose(
+      'stretch',
+      `Block finished for ${resolvedLabel}! Take a quick stretch.`,
+      5200,
+      { silent: true }
+    );
 
-    db.studySessions.add(session).catch((err) => {
-      console.error('Failed to save study session:', err);
-    });
+    db.studySessions
+      .add(session)
+      .then(() => syncTodayWinterArcProgress(today))
+      .catch((err) => {
+        console.error('Failed to save study session:', err);
+      });
 
     if (selectedTask?.id && autoCompleteTask) {
       db.tasks
@@ -479,7 +525,7 @@ export function StudyFocus() {
     sessionNotes,
     today,
     topics,
-    triggerMood,
+    triggerPose,
   ]);
 
   useEffect(() => {
@@ -520,7 +566,12 @@ export function StudyFocus() {
           setDistractions((prev) => prev + 1);
           setWarning(`Away ${Math.round(awayMs / 1000)}s — multiplier reset`);
           playDistraction();
-          triggerMood('alert', 'Welcome back! Focus multiplier reset.');
+          triggerPose(
+            'surprised',
+            'Whoa! Welcome back — focus multiplier reset.',
+            4800,
+            { silent: true }
+          );
           window.setTimeout(() => setWarning(null), 4000);
         } else if (awayMs >= GRACE_THRESHOLD_MS) {
           setWarning(`Paused briefly (${Math.round(awayMs / 1000)}s)`);
@@ -536,7 +587,7 @@ export function StudyFocus() {
       stop();
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [phase, triggerMood]);
+  }, [phase, triggerPose]);
 
   useEffect(() => {
     if (phase !== 'break') return;
@@ -549,11 +600,16 @@ export function StudyFocus() {
   useEffect(() => {
     if (phase === 'break' && elapsed >= breakSeconds) {
       playSessionComplete();
-      triggerMood('cheer', 'Break finished! Ready for the next topic.');
+      triggerPose(
+        'stretch',
+        'Break finished! Refreshed and ready for the next topic.',
+        4800,
+        { silent: true }
+      );
       setPhase('idle');
       setElapsed(0);
     }
-  }, [phase, elapsed, breakSeconds, triggerMood]);
+  }, [phase, elapsed, breakSeconds, triggerPose]);
 
   useEffect(() => {
     if (
@@ -577,15 +633,18 @@ export function StudyFocus() {
     setPhase('focusing');
     setQuote(getMotivationQuote('start'));
     playSessionStart();
-    triggerMood(
-      'excited',
-      `Locked in for ${focusMinutes}m${activeTopic ? ` on ${activeTopic.title}` : ''}.`
+    triggerPose(
+      'reading',
+      `Reading & locked in for ${focusMinutes}m${activeTopic ? ` on ${activeTopic.title}` : ''}.`,
+      5200,
+      { silent: true }
     );
   };
 
   const startBreak = () => {
     setElapsed(0);
     setPhase('break');
+    triggerPose('stretch', 'Break started! Stand up and stretch with Miyabi.', 5200);
   };
 
   const cancelSession = () => {
@@ -673,7 +732,9 @@ export function StudyFocus() {
     setFcFront('');
     setFcBack('');
     playSuccessChime();
-    triggerMood('excited', 'Flashcard added to active-recall deck.');
+    triggerPose('reading', 'Flashcard added to active-recall deck.', 4400, {
+      silent: true,
+    });
   };
 
   const rateFlashcard = async (
@@ -688,6 +749,9 @@ export function StudyFocus() {
     });
     if (mastery === 'mastered') {
       playSuccessChime();
+      triggerPose('reading', 'Card mastered! Keep up the active recall.', 4200, {
+        silent: true,
+      });
     }
     setFcFlipped(false);
     setFcIndex((i) => i + 1);
@@ -711,6 +775,7 @@ export function StudyFocus() {
     }
     setNoteSaved(true);
     playSuccessChime();
+    triggerPose('reading', 'Study notes saved cleanly!', 4200, { silent: true });
     window.setTimeout(() => setNoteSaved(false), 2000);
   };
 
@@ -749,7 +814,7 @@ export function StudyFocus() {
           </p>
         </div>
 
-        <div className="grid grid-cols-4 gap-2 text-center">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
           <MiniStat
             label="Today"
             value={`${todayMinutes}m`}
@@ -774,11 +839,11 @@ export function StudyFocus() {
       </div>
 
       {/* Sub-view Switcher */}
-      <div className="inline-flex flex-wrap rounded-xl border border-[#E4E1D8] dark:border-slate-800 bg-white dark:bg-[#13192D] p-1 gap-1 shadow-sm">
+      <div className="flex overflow-x-auto sm:inline-flex rounded-xl border border-[#E4E1D8] dark:border-slate-800 bg-white dark:bg-[#13192D] p-1 gap-1 shadow-sm">
         <button
           type="button"
           onClick={() => setSubTab('focus')}
-          className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all whitespace-nowrap ${
+          className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all whitespace-nowrap shrink-0 ${
             subTab === 'focus'
               ? 'neon-btn'
               : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -790,7 +855,7 @@ export function StudyFocus() {
         <button
           type="button"
           onClick={() => setSubTab('flashcards')}
-          className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all whitespace-nowrap ${
+          className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all whitespace-nowrap shrink-0 ${
             subTab === 'flashcards'
               ? 'neon-btn'
               : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -802,7 +867,7 @@ export function StudyFocus() {
         <button
           type="button"
           onClick={() => setSubTab('exams')}
-          className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all whitespace-nowrap ${
+          className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all whitespace-nowrap shrink-0 ${
             subTab === 'exams'
               ? 'neon-btn'
               : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -816,8 +881,8 @@ export function StudyFocus() {
       {subTab === 'focus' && (
         <>
           {/* Row 1: Daily Goal Progress + Motivation Quote & 2D Anime Hero Stage */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-            <section className="lg:col-span-7 anime-card neon-frame p-5 sm:p-6 flex flex-col justify-between gap-5">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
+            <section className="lg:col-span-7 anime-card anime-card-tint-cobalt neon-frame p-4 sm:p-6 flex flex-col justify-between gap-5">
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div>

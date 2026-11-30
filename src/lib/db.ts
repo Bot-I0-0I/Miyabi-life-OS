@@ -9,6 +9,10 @@ export type AlarmTone = 'sunrise' | 'bell' | 'pulse' | 'lofi';
 export type BiologicalSex = 'male' | 'female';
 export type ActivityLevel = 'sedentary' | 'light' | 'moderate' | 'active' | 'athlete';
 export type FitnessGoal = 'lose' | 'maintain' | 'gain';
+export type AIMode = 'auto' | 'on-device' | 'server';
+export type AITone = 'balanced' | 'tactical' | 'gentle';
+export type CompanionSoundStyle = 'melodic' | 'voice';
+export type UIMode = 'studio' | 'visual-novel' | 'kawaii-journal' | 'cyber-manga';
 
 export type StickerKey =
   | 'matcha'
@@ -225,6 +229,11 @@ export interface UserSettings {
   sex: BiologicalSex;
   activityLevel: ActivityLevel;
   fitnessGoal: FitnessGoal;
+  aiMode?: AIMode;
+  aiTone?: AITone;
+  aiProxyUrl?: string;
+  companionSoundStyle?: CompanionSoundStyle;
+  uiMode?: UIMode;
 }
 
 export interface HydrationLog {
@@ -321,6 +330,11 @@ export const DEFAULT_SETTINGS: UserSettings = {
   sex: 'male',
   activityLevel: 'moderate',
   fitnessGoal: 'maintain',
+  aiMode: 'auto',
+  aiTone: 'balanced',
+  aiProxyUrl: '',
+  companionSoundStyle: 'voice',
+  uiMode: 'studio',
 };
 
 const ACTIVITY_MULTIPLIERS: Record<ActivityLevel, number> = {
@@ -806,7 +820,12 @@ export async function seedDatabase() {
     settings.dailyPledgeText === undefined ||
     settings.lockScreenWidgetEnabled === undefined ||
     settings.heightCm === undefined ||
-    settings.weightKg === undefined
+    settings.weightKg === undefined ||
+    settings.aiMode === undefined ||
+    settings.aiTone === undefined ||
+    settings.aiProxyUrl === undefined ||
+    settings.companionSoundStyle === undefined ||
+    settings.uiMode === undefined
   ) {
     await db.userSettings.put({
       ...DEFAULT_SETTINGS,
@@ -827,6 +846,11 @@ export async function seedDatabase() {
       sex: settings.sex ?? 'male',
       activityLevel: settings.activityLevel ?? 'moderate',
       fitnessGoal: settings.fitnessGoal ?? 'maintain',
+      aiMode: settings.aiMode ?? 'auto',
+      aiTone: settings.aiTone ?? 'balanced',
+      aiProxyUrl: settings.aiProxyUrl ?? '',
+      companionSoundStyle: settings.companionSoundStyle ?? 'voice',
+      uiMode: settings.uiMode ?? 'studio',
       id: 1,
     });
   }
@@ -996,7 +1020,7 @@ export async function exportAllData(): Promise<LifeOSBackupPayload> {
   ]);
 
   return {
-    version: 12,
+    version: 13,
     exportedAt: new Date().toISOString(),
     tables: {
       foods,
