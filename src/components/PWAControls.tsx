@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Download, RefreshCw, Smartphone, WifiOff, X } from 'lucide-react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 
@@ -66,6 +67,15 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
 
+  useEffect(() => {
+    if (!showGuide) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowGuide(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showGuide]);
+
   if (isInstalled) {
     return compact ? null : (
       <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
@@ -96,65 +106,74 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
         </button>
       )}
 
-      {showGuide && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
-          onClick={() => setShowGuide(false)}
-        >
+      {showGuide &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="w-full max-w-md anime-card p-5 shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 backdrop-blur-sm p-4 overflow-y-auto"
+            onClick={() => setShowGuide(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pwa-install-guide-title"
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900 dark:text-slate-50">
-                Install Life OS on Your Phone
-              </h3>
+            <div
+              className="w-full max-w-md max-h-[90dvh] overflow-y-auto anime-card p-5 shadow-2xl space-y-4 my-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3
+                  id="pwa-install-guide-title"
+                  className="text-base font-bold text-slate-900 dark:text-slate-50"
+                >
+                  Install Life OS on Your Phone
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowGuide(false)}
+                  className="p-2 text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg"
+                  aria-label="Close"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3 text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
+                <div className="rounded-xl border border-[#E4E1D8] dark:border-slate-800 bg-[#FBF9F6] dark:bg-[#0D0E1A] p-3">
+                  <div className="font-bold text-blue-700 dark:text-sky-300 mb-1">
+                    1. Open Directly in Mobile Browser
+                  </div>
+                  Open the app link directly in <strong>Chrome (Android)</strong> or{' '}
+                  <strong>Safari (iPhone)</strong> outside any preview frame.
+                </div>
+
+                <div className="rounded-xl border border-[#E4E1D8] dark:border-slate-800 bg-[#FBF9F6] dark:bg-[#0D0E1A] p-3">
+                  <div className="font-bold text-slate-900 dark:text-slate-100 mb-1">
+                    2. Android (Chrome / Edge / Samsung)
+                  </div>
+                  Tap the <strong>⋮ menu</strong> (top-right) →{' '}
+                  <strong>Install app</strong> or <strong>Add to Home screen</strong>.
+                </div>
+
+                <div className="rounded-xl border border-[#E4E1D8] dark:border-slate-800 bg-[#FBF9F6] dark:bg-[#0D0E1A] p-3">
+                  <div className="font-bold text-slate-900 dark:text-slate-100 mb-1">
+                    3. iPhone / iPad (Safari)
+                  </div>
+                  Tap the <strong>Share</strong> button (bottom bar) →{' '}
+                  <strong>Add to Home Screen</strong>.
+                </div>
+              </div>
+
               <button
                 type="button"
                 onClick={() => setShowGuide(false)}
-                className="p-2 text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                aria-label="Close"
+                className="w-full min-h-[44px] rounded-xl neon-btn font-bold text-sm"
               >
-                <X className="h-4 w-4" />
+                Got It
               </button>
             </div>
-
-            <div className="space-y-3 text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
-              <div className="rounded-xl border border-[#E4E1D8] dark:border-slate-800 bg-[#FBF9F6] dark:bg-[#0D0E1A] p-3">
-                <div className="font-bold text-blue-700 dark:text-sky-300 mb-1">
-                  1. Open Directly in Mobile Browser
-                </div>
-                Open the app link directly in <strong>Chrome (Android)</strong> or{' '}
-                <strong>Safari (iPhone)</strong> outside any preview frame.
-              </div>
-
-              <div className="rounded-xl border border-[#E4E1D8] dark:border-slate-800 bg-[#FBF9F6] dark:bg-[#0D0E1A] p-3">
-                <div className="font-bold text-slate-900 dark:text-slate-100 mb-1">
-                  2. Android (Chrome / Edge / Samsung)
-                </div>
-                Tap the <strong>⋮ menu</strong> (top-right) →{' '}
-                <strong>Install app</strong> or <strong>Add to Home screen</strong>.
-              </div>
-
-              <div className="rounded-xl border border-[#E4E1D8] dark:border-slate-800 bg-[#FBF9F6] dark:bg-[#0D0E1A] p-3">
-                <div className="font-bold text-slate-900 dark:text-slate-100 mb-1">
-                  3. iPhone / iPad (Safari)
-                </div>
-                Tap the <strong>Share</strong> button (bottom bar) →{' '}
-                <strong>Add to Home Screen</strong>.
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowGuide(false)}
-              className="w-full min-h-[44px] rounded-xl neon-btn font-bold text-sm"
-            >
-              Got It
-            </button>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </>
   );
 }
