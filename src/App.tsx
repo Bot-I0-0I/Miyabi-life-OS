@@ -1,31 +1,42 @@
+/**
+ * @module App
+ * Root workspace router & background scheduler coordinator.
+ * Connects CompanionContext, NavigationShell, lock-screen media controls,
+ * resilient alarm/reminder ticker, and feature views across all 4 UI modes.
+ */
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Bell, X } from 'lucide-react';
-import { AlarmRingingModal } from './components/AlarmRingingModal';
-import { FloatingCharacter } from './components/FloatingCharacter';
-import { HealthHub } from './components/HealthHub';
-import { NavigationShell, type TabKey } from './components/NavigationShell';
-import { Overview } from './components/Overview';
-import { ProgressHub } from './components/ProgressHub';
-import { OfflineIndicator, PWAUpdatePrompt } from './components/PWAControls';
-import { SakuraBackdrop } from './components/SakuraBackdrop';
-import { SettingsView } from './components/SettingsView';
-import { StudyFocus } from './components/StudyFocus';
-import { TasksAndHabits } from './components/TasksAndHabits';
+import {
+  db,
+  getLocalDateStr,
+  lockScreenWidget,
+  logError,
+  playWaterDrop,
+  sendAppNotification,
+  setSoundEnabled,
+  subscribeInAppToasts,
+  syncTodayWinterArcProgress,
+  type Alarm,
+  type InAppToast,
+} from './core';
 import {
   COMPANION_INFO,
   CompanionProvider,
   useCompanion,
-} from './context/CompanionContext';
-import { db, getLocalDateStr, type Alarm } from './lib/db';
-import { lockScreenWidget } from './lib/lockScreenWidget';
-import { syncTodayWinterArcProgress } from './lib/metrics';
-import {
-  sendAppNotification,
-  subscribeInAppToasts,
-  type InAppToast,
-} from './lib/notifications';
-import { playWaterDrop, setSoundEnabled } from './lib/sfx';
+} from './features/companion/CompanionContext';
+import { FloatingCharacter } from './features/companion/FloatingCharacter';
+import { SakuraBackdrop } from './features/companion/SakuraBackdrop';
+import { HealthHub } from './features/health/HealthHub';
+import { NavigationShell, type TabKey } from './features/overview/NavigationShell';
+import { Overview } from './features/overview/Overview';
+import { AlarmRingingModal } from './features/progress/AlarmRingingModal';
+import { ProgressHub } from './features/progress/ProgressHub';
+import { OfflineIndicator, PWAUpdatePrompt } from './features/settings/PWAControls';
+import { SettingsView } from './features/settings/SettingsView';
+import { StudyFocus } from './features/study/StudyFocus';
+import { TasksAndHabits } from './features/tasks/TasksAndHabits';
 
 const VALID_TABS: TabKey[] = [
   'overview',
@@ -47,12 +58,13 @@ function getInitialTab(): TabKey {
 
 function LifeOSWorkspace() {
   const [tab, setTab] = useState<TabKey>(getInitialTab);
+  const [focusedTaskId, setFocusedTaskId] = useState<number | ''>('');
   const [toasts, setToasts] = useState<InAppToast[]>([]);
   const [ringingAlarm, setRingingAlarm] = useState<Alarm | null>(null);
   const snoozeTargetRef = useRef<{ alarm: Alarm; ringAtMs: number } | null>(null);
-  const { settings, triggerMood, triggerEnergyBoost } = useCompanion();
+  const { settings, todayDate: today, triggerMood, triggerEnergyBoost } =
+    useCompanion();
 
-  const today = getLocalDateStr();
   const enabledAlarms = useLiveQuery(
     () => db.alarms.filter((a) => a.enabled).toArray(),
     []
@@ -74,7 +86,7 @@ function LifeOSWorkspace() {
   useEffect(() => {
     lockScreenWidget.setHandlers({
       onCheer: () => {
-        triggerEnergyBoost({ activeTab: tab });
+        void triggerEnergyBoost({ activeTab: tab });
       },
       onQuickWater: async () => {
         const d = getLocalDateStr();
@@ -88,7 +100,7 @@ function LifeOSWorkspace() {
         triggerMood('excited', 'Logged +250ml from lock-screen widget!');
       },
       onToggle: () => {
-        triggerEnergyBoost({ activeTab: tab });
+        void triggerEnergyBoost({ activeTab: tab });
       },
     });
   }, [tab, triggerEnergyBoost, triggerMood]);
@@ -121,11 +133,14 @@ function LifeOSWorkspace() {
       return;
     }
 
-    // Attempt immediate arm, and also attach a one-time user gesture re-arm
-    lockScreenWidget.enable(payload).catch(() => {});
+    lockScreenWidget.enable(payload).catch((err) => {
+      logError('App.lockScreenEnable', err);
+    });
     const onGesture = () => {
       if (!lockScreenWidget.isSessionActive()) {
-        lockScreenWidget.rearmIfNeeded(payload).catch(() => {});
+        lockScreenWidget.rearmIfNeeded(payload).catch((err) => {
+          logError('App.lockScreenRearm', err);
+        });
       }
       window.removeEventListener('pointerdown', onGesture);
       window.removeEventListener('keydown', onGesture);
@@ -154,100 +169,150 @@ function LifeOSWorkspace() {
     });
   }, []);
 
-  // Resilient Reminders, Snooze & Wake-Up Alarm Scheduler (checks exact minute + 2-min catchup)
+  // Resilient Reminders, Snooze & Wake-Up Alarm Scheduler (Web Worker ticker + 5-min catchup)
   useEffect(() => {
+    let running = false;
     const checkSchedules = async () => {
-      const now = new Date();
-      const nowMs = now.getTime();
-      const currentToday = getLocalDateStr(now);
-      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(
-        now.getMinutes()
-      ).padStart(2, '0')}`;
-      const dayOfWeek = now.getDay();
-      const minuteStamp = `${currentToday} ${hhmm}`;
+      if (running) return;
+      running = true;
+      try {
+        const now = new Date();
+        const nowMs = now.getTime();
+        const currentToday = getLocalDateStr(now);
+        const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(
+          now.getMinutes()
+        ).padStart(2, '0')}`;
+        const dayOfWeek = now.getDay();
+        const minuteStamp = `${currentToday} ${hhmm}`;
 
-      // 0. Timestamp-based Snooze (survives browser sleep/throttling)
-      if (snoozeTargetRef.current && nowMs >= snoozeTargetRef.current.ringAtMs) {
-        const snoozed = snoozeTargetRef.current.alarm;
-        snoozeTargetRef.current = null;
-        setRingingAlarm(snoozed);
-        await sendAppNotification(
-          'Snoozed Alarm',
-          `${snoozed.time} · ${snoozed.title}`
-        );
-        return;
-      }
-
-      // 1. Scheduled reminders
-      const dueReminders = await db.reminders
-        .filter(
-          (r) =>
-            r.enabled &&
-            r.time === hhmm &&
-            r.lastTriggeredDate !== currentToday
-        )
-        .toArray();
-
-      for (const rem of dueReminders) {
-        if (rem.id) {
-          await db.reminders.update(rem.id, { lastTriggeredDate: currentToday });
-        }
-        await sendAppNotification('Life OS Reminder', rem.title);
-        triggerMood('cheer', `Reminder: ${rem.title}`);
-      }
-
-      // 2. Wake-up & daily alarms (exact minute OR <= 2-minute throttled catchup)
-      const allAlarms = await db.alarms.filter((a) => a.enabled).toArray();
-      for (const alarm of allAlarms) {
-        if (
-          alarm.repeatDays.length > 0 &&
-          !alarm.repeatDays.includes(dayOfWeek)
-        ) {
-          continue;
-        }
-        const [ah, am] = alarm.time.split(':').map(Number);
-        if (Number.isNaN(ah) || Number.isNaN(am)) continue;
-
-        const scheduled = new Date(now);
-        scheduled.setHours(ah, am, 0, 0);
-        const diffMs = nowMs - scheduled.getTime();
-        const isDueNowOrCatchup = diffMs >= 0 && diffMs < 120_000;
-        const createdBeforeSchedule = (alarm.createdAt || 0) <= scheduled.getTime() + 60_000;
-        const scheduledMinuteStamp = `${currentToday} ${alarm.time}`;
-
-        if (
-          isDueNowOrCatchup &&
-          createdBeforeSchedule &&
-          alarm.lastTriggeredMinute !== scheduledMinuteStamp &&
-          alarm.lastTriggeredMinute !== minuteStamp
-        ) {
-          if (alarm.id) {
-            await db.alarms.update(alarm.id, {
-              lastTriggeredMinute: scheduledMinuteStamp,
-            });
-          }
-          setRingingAlarm(alarm);
+        // 0. Timestamp-based Snooze (survives browser sleep/throttling)
+        if (snoozeTargetRef.current && nowMs >= snoozeTargetRef.current.ringAtMs) {
+          const snoozed = snoozeTargetRef.current.alarm;
+          snoozeTargetRef.current = null;
+          setRingingAlarm(snoozed);
           await sendAppNotification(
-            alarm.isWakeUp ? 'Wake-Up Alarm' : 'Life OS Alarm',
-            `${alarm.time} · ${alarm.title}`
+            'Snoozed Alarm',
+            `${snoozed.time} · ${snoozed.title}`
           );
-          break;
+          return;
         }
+
+        // 1. Scheduled reminders
+        const dueReminders = await db.reminders
+          .filter(
+            (r) =>
+              r.enabled &&
+              r.time === hhmm &&
+              r.lastTriggeredDate !== currentToday
+          )
+          .toArray();
+
+        for (const rem of dueReminders) {
+          if (rem.id) {
+            await db.reminders.update(rem.id, { lastTriggeredDate: currentToday });
+          }
+          await sendAppNotification('Life OS Reminder', rem.title);
+          triggerMood('cheer', `Reminder: ${rem.title}`);
+        }
+
+        // 2. Wake-up & daily alarms (exact minute OR <= 5-minute background catchup)
+        const allAlarms = await db.alarms.filter((a) => a.enabled).toArray();
+        for (const alarm of allAlarms) {
+          if (
+            alarm.repeatDays.length > 0 &&
+            !alarm.repeatDays.includes(dayOfWeek)
+          ) {
+            continue;
+          }
+          const [ah, am] = alarm.time.split(':').map(Number);
+          if (Number.isNaN(ah) || Number.isNaN(am)) continue;
+
+          const scheduled = new Date(now);
+          scheduled.setHours(ah, am, 0, 0);
+          const diffMs = nowMs - scheduled.getTime();
+          const isDueNowOrCatchup = diffMs >= 0 && diffMs < 300_000;
+          const createdBeforeSchedule =
+            (alarm.createdAt || 0) <= scheduled.getTime() + 15_000;
+          const scheduledMinuteStamp = `${currentToday} ${alarm.time}`;
+
+          if (
+            isDueNowOrCatchup &&
+            createdBeforeSchedule &&
+            alarm.lastTriggeredMinute !== scheduledMinuteStamp &&
+            alarm.lastTriggeredMinute !== minuteStamp
+          ) {
+            if (alarm.id) {
+              await db.alarms.update(alarm.id, {
+                lastTriggeredMinute: scheduledMinuteStamp,
+              });
+            }
+            setRingingAlarm(alarm);
+            await sendAppNotification(
+              alarm.isWakeUp ? 'Wake-Up Alarm' : 'Life OS Alarm',
+              `${alarm.time} · ${alarm.title}`
+            );
+            break;
+          }
+        }
+      } catch (err) {
+        logError('App.checkSchedules', err);
+      } finally {
+        running = false;
       }
     };
 
-    checkSchedules().catch(() => {});
-    const id = window.setInterval(() => {
-      checkSchedules().catch(() => {});
+    checkSchedules().catch((err) => logError('App.scheduleInit', err));
+
+    // Web Worker ticker resists Chrome background-tab interval throttling better than window.setInterval
+    let worker: Worker | null = null;
+    let workerUrl: string | null = null;
+    if (typeof Worker !== 'undefined' && typeof Blob !== 'undefined') {
+      try {
+        const blob = new Blob(
+          ['setInterval(function(){ postMessage(1); }, 1000);'],
+          { type: 'application/javascript' }
+        );
+        workerUrl = URL.createObjectURL(blob);
+        worker = new Worker(workerUrl);
+        worker.onmessage = () => {
+          checkSchedules().catch((err) => logError('App.workerTick', err));
+        };
+      } catch {
+        worker = null;
+      }
+    }
+
+    const fallbackId = window.setInterval(() => {
+      checkSchedules().catch((err) => logError('App.intervalTick', err));
     }, 2_000);
-    const onResume = () => checkSchedules().catch(() => {});
+
+    const onResume = () =>
+      checkSchedules().catch((err) => logError('App.resumeCheck', err));
     document.addEventListener('visibilitychange', onResume);
     window.addEventListener('focus', onResume);
+    window.addEventListener('pageshow', onResume);
+
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'LIFEOS_NAVIGATE' && event.data?.tab) {
+        if (VALID_TABS.includes(event.data.tab as TabKey)) {
+          setTab(event.data.tab as TabKey);
+        }
+      }
+    };
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+    }
 
     return () => {
-      clearInterval(id);
+      worker?.terminate();
+      if (workerUrl) URL.revokeObjectURL(workerUrl);
+      clearInterval(fallbackId);
       document.removeEventListener('visibilitychange', onResume);
       window.removeEventListener('focus', onResume);
+      window.removeEventListener('pageshow', onResume);
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      }
     };
   }, [triggerMood]);
 
@@ -278,9 +343,21 @@ function LifeOSWorkspace() {
       <FloatingCharacter activeTab={tab} onNavigate={setTab} />
       <NavigationShell active={tab} onChange={setTab}>
         {tab === 'overview' && <Overview onNavigate={setTab} />}
-        {tab === 'study' && <StudyFocus />}
+        {tab === 'study' && (
+          <StudyFocus
+            initialTaskId={focusedTaskId}
+            onConsumedInitialTask={() => setFocusedTaskId('')}
+          />
+        )}
         {tab === 'health' && <HealthHub />}
-        {tab === 'tasks' && <TasksAndHabits />}
+        {tab === 'tasks' && (
+          <TasksAndHabits
+            onFocusTask={(taskId) => {
+              setFocusedTaskId(taskId);
+              setTab('study');
+            }}
+          />
+        )}
         {tab === 'progress' && (
           <ProgressHub onRingAlarm={(alarm) => setRingingAlarm(alarm)} />
         )}
